@@ -9,6 +9,7 @@ import 'package:intl/intl.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:record/record.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:speech_to_text/speech_to_text.dart';
 import 'package:timezone/data/latest.dart' as tzdata;
 import 'package:timezone/timezone.dart' as tz;
 
@@ -212,7 +213,8 @@ class _EditorState extends State<Editor>{
     address=TextEditingController(),details=TextEditingController();
   final recorder=AudioRecorder();
   DateTime when=DateTime.now().add(const Duration(hours:1));
-  int lead=1800;bool enabled=true,recording=false;String? audio;
+  int lead=1800;bool enabled=true,recording=false,listening=false;String? audio;
+  final speech=SpeechToText();
   @override void initState(){super.initState();final b=widget.old;if(b!=null){
     name.text=b.name;phone.text=b.phone;address.text=b.address;
     details.text=b.details;when=b.when;lead=b.lead;enabled=b.enabled;audio=b.audio;}}
@@ -223,6 +225,26 @@ class _EditorState extends State<Editor>{
   Future<void> _time()async{final t=await showTimePicker(context:context,
     initialTime:TimeOfDay.fromDateTime(when));
     if(t!=null)setState(()=>when=DateTime(when.year,when.month,when.day,t.hour,t.minute));}
+  Future<void> _dictate() async {
+    if(listening){await speech.stop();if(mounted)setState(()=>listening=false);return;}
+    if(recording){final p=await recorder.stop();setState((){recording=false;audio=p??audio;});}
+    final available=await speech.initialize(
+      onStatus:(status){if(mounted)setState(()=>listening=status=='listening');},
+      onError:(error){if(mounted)setState(()=>listening=false);});
+    if(!available){if(mounted)ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content:Text('خدمة تحويل الكلام غير متاحة على الجهاز')));return;}
+    final locales=await speech.locales();
+    if(locales.isEmpty){if(mounted)ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content:Text('لا توجد لغة للتعرف على الكلام مثبتة')));return;}
+    final arabic=locales.where((l)=>l.localeId.toLowerCase().startsWith('ar')).toList();
+    final locale=arabic.firstWhere((l)=>l.localeId.toLowerCase()=='ar-iq',
+      orElse:()=>arabic.isNotEmpty?arabic.first:locales.first).localeId;
+    await speech.listen(onResult:(result){details.text=result.recognizedWords;},
+      listenOptions:SpeechListenOptions(localeId:locale,
+        listenFor:const Duration(minutes:1),pauseFor:const Duration(seconds:3),
+        listenMode:ListenMode.dictation,partialResults:true,onDevice:false));
+    if(mounted)setState(()=>listening=speech.isListening);
+  }
   Future<void> _record()async{
     if(recording){final p=await recorder.stop();setState(() { recording=false; audio=p??audio; });return;}
     if(!await recorder.hasPermission()){if(mounted)ScaffoldMessenger.of(context)
@@ -239,7 +261,7 @@ class _EditorState extends State<Editor>{
       DateTime.now().microsecondsSinceEpoch.toString(),name:name.text.trim(),
       phone:phone.text.trim(),address:address.text.trim(),details:details.text.trim(),
       when:when,lead:lead,enabled:enabled,audio:audio));}
-  @override void dispose(){if(recording)recorder.stop();recorder.dispose();
+  @override void dispose(){if(recording)recorder.stop();if(listening)speech.stop();recorder.dispose();
     name.dispose();phone.dispose();address.dispose();details.dispose();super.dispose();}
   @override Widget build(BuildContext c)=>Scaffold(
     appBar:AppBar(title:Text(widget.old==null?'إضافة موعد':'تعديل الموعد')),
@@ -262,6 +284,12 @@ class _EditorState extends State<Editor>{
       const SizedBox(height:10),
       TextField(controller:details,minLines:2,maxLines:4,decoration:
         const InputDecoration(labelText:'تفاصيل العمل والملاحظات',alignLabelWithHint:true)),
+      const SizedBox(height:8),
+      OutlinedButton.icon(onPressed:_dictate,
+        icon:Icon(listening?Icons.stop_circle:Icons.mic),
+        label:Text(listening?'إيقاف الإملاء الصوتي':'إملاء الملاحظات بالصوت')),
+      const Text('يتطلب الإملاء خدمة التعرف على الكلام في الهاتف، وقد يحتاج إلى الإنترنت أو تنزيل حزمة اللغة العربية.',
+        style:TextStyle(fontSize:12,color:Colors.grey)),
       const SizedBox(height:20),
       const Text('موعد العمل',style:TextStyle(fontSize:17,fontWeight:FontWeight.bold)),
       const SizedBox(height:10),
@@ -278,7 +306,7 @@ class _EditorState extends State<Editor>{
           DropdownMenuItem(value:300,child:Text('5 دقائق')),
           DropdownMenuItem(value:1800,child:Text('30 دقيقة')),
           DropdownMenuItem(value:3600,child:Text('ساعة'))],
-        onChanged:(v)=>setState(()=>lead=v??30)),
+        onChanged:(v)=>setState(()=>lead=v??1800)),
       SwitchListTile(title:const Text('تفعيل التنبيه'),value:enabled,
         onChanged:(v)=>setState(()=>enabled=v)),
       const SizedBox(height:12),
