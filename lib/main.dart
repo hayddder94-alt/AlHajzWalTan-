@@ -427,7 +427,7 @@ class _EditorState extends State<Editor>{
     final dir=await getApplicationDocumentsDirectory();
     final path=dir.path+'/booking_'+DateTime.now().microsecondsSinceEpoch.toString()+'.m4a';
     await recorder.start(const RecordConfig(encoder:AudioEncoder.aacLc),path:path);
-    setState(()=>{recording=true,audio=path.split('/').last});
+    setState(() { recording=true; audio=path.split('/').last; });
   }
   Future<void> _save()async{
     if(recording){final p=await recorder.stop();recording=false;if(p!=null)audio=p.split('/').last;}
