@@ -21,7 +21,7 @@ const _key = 'appointments_v1';
 const _alarmMigrationKey = 'alarm_engine_migrated_v1';
 
 int alarmIdFor(String value) {
-  var hash = 0x811c9dc5;
+  var hash = 0x811c9dc5 & 0x7fffffff;
   for (final unit in value.codeUnits) {
     hash ^= unit;
     hash = (hash * 0x01000193) & 0x7fffffff;
@@ -111,9 +111,15 @@ class AlarmService {
   }
 
   Future<void> schedule(Booking b) async {
+    final id = b.id == 'test_alarm' ? testAlarmId : alarmIdFor(b.id);
     final at = b.when.subtract(Duration(seconds: b.lead));
-    if (!b.enabled || !at.isAfter(DateTime.now())) {
-      await Alarm.stop(alarmIdFor(b.id));
+    if (!b.enabled) {
+      await Alarm.stop(id);
+      return;
+    }
+    if (Alarm.ringing.value.containsId(id)) return;
+    if (!at.isAfter(DateTime.now())) {
+      await Alarm.stop(id);
       return;
     }
     final ok = await Alarm.set(alarmSettings: _settings(b, at));
@@ -206,7 +212,7 @@ class _HomeState extends State<Home> {
       SnackBar(content:Text(message)));
   }
   void _handleRinging(AlarmSet set){
-    if(!mounted)return;
+    if(!mounted||loading)return;
     if(activeAlarmId!=null&&!set.containsId(activeAlarmId!)){
       activeAlarmId=null;
       final nav=appNavigatorKey.currentState;
@@ -361,8 +367,8 @@ class _HomeState extends State<Home> {
             setState(()=>b.enabled=v);
             await store.save(items);
             try{
-              if(v)await alarms.permissions();
-              await alarms.schedule(b);
+              if(v){await alarms.permissions();await alarms.schedule(b);}
+              else{await alarms.cancel(b);}
             }catch(e){
               if(mounted)ScaffoldMessenger.of(context).showSnackBar(
                 SnackBar(content:Text('تعذر تحديث التنبيه: '+e.toString())));
