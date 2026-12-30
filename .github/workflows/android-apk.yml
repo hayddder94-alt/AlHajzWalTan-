@@ -37,6 +37,19 @@ jobs:
               <uses-permission android:name="android.permission.WAKE_LOCK"/>"""
           if "android.permission.RECORD_AUDIO" not in data:
               data = data.replace("<application", permissions + "\n    <application", 1)
+          receivers = """
+                  <receiver android:exported="false" android:name="com.dexterous.flutterlocalnotifications.ScheduledNotificationReceiver"/>
+                  <receiver android:exported="false" android:name="com.dexterous.flutterlocalnotifications.ScheduledNotificationBootReceiver">
+                      <intent-filter>
+                          <action android:name="android.intent.action.BOOT_COMPLETED"/>
+                          <action android:name="android.intent.action.MY_PACKAGE_REPLACED"/>
+                          <action android:name="android.intent.action.QUICKBOOT_POWERON"/>
+                          <action android:name="com.htc.intent.action.QUICKBOOT_POWERON"/>
+                      </intent-filter>
+                  </receiver>
+          """
+          if "ScheduledNotificationBootReceiver" not in data:
+              data = data.replace("</application>", receivers + "\\n    </application>", 1)
           manifest.write_text(data)
           gradle = Path("android/app/build.gradle.kts")
           if gradle.exists():
