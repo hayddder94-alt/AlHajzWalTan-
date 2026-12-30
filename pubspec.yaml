@@ -8,8 +8,9 @@ dependencies:
   flutter:
     sdk: flutter
   shared_preferences: ^2.5.3
+  alarm: ^5.15.0
   flutter_local_notifications: ^19.4.2
-  timezone: ^0.10.1
+  flutter_tts: ^4.2.5
   record: ^6.1.1
   audioplayers: ^6.5.0
   path_provider: ^2.1.5
