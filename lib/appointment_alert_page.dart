@@ -73,7 +73,16 @@ class _AppointmentAlertPageState extends State<AppointmentAlertPage> {
     if (busy) return;
     setState(() => busy = true);
     await tts.stop();
-    await widget.onStop();
+    try {
+      await widget.onStop();
+    } catch (_) {
+      if (mounted) {
+        setState(() => busy = false);
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('تعذر إيقاف التنبيه، حاول مرة أخرى')),
+        );
+      }
+    }
   }
 
   Future<void> _snooze(int minutes) async {
@@ -83,8 +92,12 @@ class _AppointmentAlertPageState extends State<AppointmentAlertPage> {
     try {
       await widget.onSnooze(minutes);
     } catch (_) {
-      if (mounted) setState(() => busy = false);
-      rethrow;
+      if (mounted) {
+        setState(() => busy = false);
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('تعذر تأجيل التنبيه، تحقق من أذونات Android')),
+        );
+      }
     }
   }
 
