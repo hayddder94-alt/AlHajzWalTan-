@@ -357,8 +357,17 @@ class _HomeState extends State<Home> {
         crossAxisAlignment:CrossAxisAlignment.start,children:[
         Row(children:[Expanded(child:Text(b.name,style:const TextStyle(
           fontWeight:FontWeight.bold,fontSize:17))),
-          Switch(value:b.enabled,onChanged:(v)async{setState(()=>b.enabled=v);
-            await store.save(items);await alarms.schedule(b);}),
+          Switch(value:b.enabled,onChanged:(v)async{
+            setState(()=>b.enabled=v);
+            await store.save(items);
+            try{
+              if(v)await alarms.permissions();
+              await alarms.schedule(b);
+            }catch(e){
+              if(mounted)ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(content:Text('تعذر تحديث التنبيه: '+e.toString())));
+            }
+          }),
           PopupMenuButton<String>(onSelected:(v){if(v=='edit')_edit(b);
             if(v=='delete')_delete(b);},itemBuilder:(_)=>const[
             PopupMenuItem(value:'edit',child:Text('تعديل')),
@@ -402,7 +411,7 @@ class _EditorState extends State<Editor>{
     if(t!=null)setState(()=>when=DateTime(when.year,when.month,when.day,t.hour,t.minute));}
   Future<void> _dictate() async {
     if(listening){await speech.stop();if(mounted)setState(()=>listening=false);return;}
-    if(recording){final p=await recorder.stop();setState((){recording=false;audio=p??audio;});}
+    if(recording){final p=await recorder.stop();setState((){recording=false;audio=p?.split('/').last??audio;});}
     final available=await speech.initialize(
       onStatus:(status){if(mounted)setState(()=>listening=status=='listening');},
       onError:(error){if(mounted)setState(()=>listening=false);});
@@ -412,8 +421,10 @@ class _EditorState extends State<Editor>{
     if(locales.isEmpty){if(mounted)ScaffoldMessenger.of(context).showSnackBar(
       const SnackBar(content:Text('لا توجد لغة للتعرف على الكلام مثبتة')));return;}
     final arabic=locales.where((l)=>l.localeId.toLowerCase().startsWith('ar')).toList();
+    if(arabic.isEmpty){if(mounted)ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content:Text('ثبت حزمة التعرف على الكلام باللغة العربية')));return;}
     final locale=arabic.firstWhere((l)=>l.localeId.toLowerCase()=='ar-iq',
-      orElse:()=>arabic.isNotEmpty?arabic.first:locales.first).localeId;
+      orElse:()=>arabic.first).localeId;
     await speech.listen(onResult:(result){details.text=result.recognizedWords;},
       listenOptions:SpeechListenOptions(localeId:locale,
         listenFor:const Duration(minutes:1),pauseFor:const Duration(seconds:3),
