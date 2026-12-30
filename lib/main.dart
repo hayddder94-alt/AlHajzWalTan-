@@ -280,9 +280,39 @@ class _HomeState extends State<Home> {
     await player.stop();
     await player.play(DeviceFileSource(file.path));
   }
+  Future<void> _prepareAlarmPermissions() async {
+    final prefs=await SharedPreferences.getInstance();
+    if(prefs.getBool('alarm_permissions_explained')==true){
+      await alarms.permissions();
+      return;
+    }
+    final accepted=await showDialog<bool>(
+      context:context,
+      builder:(dialogContext)=>AlertDialog(
+        title:const Text('السماح بالتنبيهات'),
+        content:const Text(
+          'حتى يصلك تذكير الموعد عند إغلاق التطبيق أو قفل الشاشة، يحتاج التطبيق إلى إذن الإشعارات والمنبهات الدقيقة وملء الشاشة. قد ينقلك Android إلى صفحة الإعدادات لإكمال السماح.',
+        ),
+        actions:[
+          TextButton(
+            onPressed:()=>Navigator.pop(dialogContext,false),
+            child:const Text('لاحقاً'),
+          ),
+          FilledButton(
+            onPressed:()=>Navigator.pop(dialogContext,true),
+            child:const Text('متابعة'),
+          ),
+        ],
+      ),
+    );
+    if(accepted==true){
+      await prefs.setBool('alarm_permissions_explained',true);
+      await alarms.permissions();
+    }
+  }
   Future<void> _testAlarm()async{
     try{
-      await alarms.permissions();
+      await _prepareAlarmPermissions();
       await alarms.test();
       if(mounted)ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content:Text('سيبدأ اختبار التنبيه بعد 5 ثوانٍ')));
@@ -301,7 +331,7 @@ class _HomeState extends State<Home> {
     await store.save(items);
     if(old?.audio!=null&&old!.audio!=b.audio)await _deleteAudio(old.audio);
     try{
-      if(b.enabled)await alarms.permissions();
+      if(b.enabled)await _prepareAlarmPermissions();
       await alarms.schedule(b);
       if(mounted)ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content:Text('تم حفظ الموعد وجدولة التنبيه')));
@@ -367,7 +397,7 @@ class _HomeState extends State<Home> {
             setState(()=>b.enabled=v);
             await store.save(items);
             try{
-              if(v){await alarms.permissions();await alarms.schedule(b);}
+              if(v){await _prepareAlarmPermissions();await alarms.schedule(b);}
               else{await alarms.cancel(b);}
             }catch(e){
               if(mounted)ScaffoldMessenger.of(context).showSnackBar(
