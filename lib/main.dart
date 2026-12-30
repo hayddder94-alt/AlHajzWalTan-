@@ -1,63 +1,283 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_local_notifications/flutter_local_notifications.dart';
+import 'package:intl/intl.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:record/record.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:timezone/data/latest.dart' as tzdata;
+import 'package:timezone/timezone.dart' as tz;
 
-void main() {
-  runApp(const AlHajzWalTanbihApp());
+final notices = FlutterLocalNotificationsPlugin();
+const _key = 'appointments_v1';
+
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  tzdata.initializeTimeZones();
+  tz.setLocalLocation(tz.getLocation('Asia/Baghdad'));
+  await notices.initialize(const InitializationSettings(
+    android: AndroidInitializationSettings('@mipmap/ic_launcher')));
+  runApp(const App());
 }
 
-class AlHajzWalTanbihApp extends StatelessWidget {
-  const AlHajzWalTanbihApp({super.key});
+class Booking {
+  Booking({required this.id, required this.name, required this.phone,
+    required this.address, required this.details, required this.when,
+    required this.lead, required this.enabled, this.audio});
+  final String id;
+  String name, phone, address, details;
+  DateTime when;
+  int lead;
+  bool enabled;
+  String? audio;
+  Map<String, dynamic> toJson() => {'id':id,'name':name,'phone':phone,
+    'address':address,'details':details,'when':when.toIso8601String(),
+    'lead':lead,'enabled':enabled,'audio':audio};
+  factory Booking.fromJson(Map<String,dynamic> j) => Booking(
+    id:j['id'],name:j['name']??'',phone:j['phone']??'',
+    address:j['address']??'',details:j['details']??'',
+    when:DateTime.parse(j['when']),lead:j['lead']??30,
+    enabled:j['enabled']??true,audio:j['audio']);
+}
 
-  @override
-  Widget build(BuildContext context) {
-    return MaterialApp(
-      title: 'الحجز والتنبيه',
-      debugShowCheckedModeBanner: false,
-      theme: ThemeData(
-        colorScheme: ColorScheme.fromSeed(seedColor: Colors.teal),
-        useMaterial3: true,
-      ),
-      home: const Directionality(
-        textDirection: TextDirection.rtl,
-        child: HomePage(),
-      ),
-    );
+class Store {
+  Future<List<Booking>> load() async {
+    final p=await SharedPreferences.getInstance(), raw=p.getString(_key);
+    if(raw==null)return [];
+    try { return (jsonDecode(raw) as List).map((e)=>
+      Booking.fromJson(Map<String,dynamic>.from(e))).toList(); }
+    catch(_){return [];}
+  }
+  Future<void> save(List<Booking> b) async {
+    final p=await SharedPreferences.getInstance();
+    await p.setString(_key,jsonEncode(b.map((e)=>e.toJson()).toList()));
   }
 }
 
-class HomePage extends StatelessWidget {
-  const HomePage({super.key});
-
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(title: const Text('الحجز والتنبيه')),
-      body: Center(
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(
-                Icons.event_available_outlined,
-                size: 64,
-                color: Theme.of(context).colorScheme.primary,
-              ),
-              const SizedBox(height: 16),
-              Text(
-                'حجوزاتك وتنبيهاتك في مكان واحد',
-                textAlign: TextAlign.center,
-                style: Theme.of(context).textTheme.headlineSmall,
-              ),
-              const SizedBox(height: 8),
-              Text(
-                'ابدأ بإعداد التطبيق لإدارة مواعيدك بسهولة.',
-                textAlign: TextAlign.center,
-                style: Theme.of(context).textTheme.bodyLarge,
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
+class AlarmService {
+  static const details=NotificationDetails(android:AndroidNotificationDetails(
+    'appointments','تنبيهات المواعيد',
+    channelDescription:'تذكير بمواعيد الزبائن',
+    importance:Importance.max,priority:Priority.high,
+    playSound:true,enableVibration:true,fullScreenIntent:true,
+    category:AndroidNotificationCategory.alarm));
+  Future<void> permissions() async {
+    final a=notices.resolvePlatformSpecificImplementation<
+      AndroidFlutterLocalNotificationsPlugin>();
+    await a?.requestNotificationsPermission();
+    await a?.requestExactAlarmsPermission();
   }
+  Future<void> schedule(Booking b) async {
+    await notices.cancel(b.id.hashCode);
+    final at=b.when.subtract(Duration(minutes:b.lead));
+    if(!b.enabled||!at.isAfter(DateTime.now()))return;
+    await notices.zonedSchedule(b.id.hashCode,'موعد زبون: '+b.name,
+      (b.address+' '+b.details).trim(),tz.TZDateTime.from(at,tz.local),
+      details,androidScheduleMode:AndroidScheduleMode.exactAllowWhileIdle,
+      payload:b.id);
+  }
+}
+
+class App extends StatelessWidget {
+  const App({super.key});
+  @override Widget build(BuildContext c)=>MaterialApp(
+    title:'الحجز والتنبيه',debugShowCheckedModeBanner:false,
+    theme:ThemeData(useMaterial3:true,
+      colorScheme:ColorScheme.fromSeed(seedColor:const Color(0xff176b63)),
+      scaffoldBackgroundColor:const Color(0xfff5f7f6)),
+    home:const Directionality(textDirection:TextDirection.rtl,child:Home()));
+}
+
+class Home extends StatefulWidget {
+  const Home({super.key});
+  @override State<Home> createState()=>_HomeState();
+}
+class _HomeState extends State<Home> {
+  final store=Store(), alarms=AlarmService(), player=AudioPlayer();
+  List<Booking> items=[]; bool loading=true; Timer? clock;
+  DateTime now=DateTime.now();
+  @override void initState(){super.initState();_load();
+    clock=Timer.periodic(const Duration(seconds:30),(_){
+      if(mounted)setState(()=>now=DateTime.now());});}
+  Future<void> _load() async {
+    final list=await store.load(); if(!mounted)return;
+    setState(()=>{items=list,loading=false});
+    for(final b in list){await alarms.schedule(b);}
+  }
+  Future<void> _edit([Booking? old]) async {
+    final b=await Navigator.push<Booking>(context,MaterialPageRoute(
+      builder:(_)=>Editor(old:old)));
+    if(b==null)return;
+    setState((){final i=items.indexWhere((x)=>x.id==b.id);
+      if(i<0){items.add(b);}else{items[i]=b;}
+      items.sort((a,b)=>a.when.compareTo(b.when));});
+    await store.save(items);await alarms.permissions();await alarms.schedule(b);
+  }
+  Future<void> _delete(Booking b) async {
+    final yes=await showDialog<bool>(context:context,builder:(c)=>AlertDialog(
+      title:const Text('حذف الموعد؟'),content:Text('حذف موعد '+b.name+'؟'),
+      actions:[TextButton(onPressed:()=>Navigator.pop(c,false),
+        child:const Text('إلغاء')),FilledButton(
+        onPressed:()=>Navigator.pop(c,true),child:const Text('حذف'))]));
+    if(yes!=true)return;
+    await notices.cancel(b.id.hashCode);
+    if(b.audio!=null){try{await File(b.audio!).delete();}catch(_){}}
+    setState(()=>items.removeWhere((x)=>x.id==b.id));await store.save(items);
+  }
+  @override void dispose(){clock?.cancel();player.dispose();super.dispose();}
+  @override Widget build(BuildContext c){
+    final future=items.where((b)=>b.when.isAfter(now)).length;
+    return Scaffold(appBar:AppBar(title:const Text('الحجز والتنبيه',
+      style:TextStyle(fontWeight:FontWeight.bold)),actions:[
+      IconButton(tooltip:'اختبار التنبيه',icon:const Icon(Icons.notifications_active_outlined),
+        onPressed:()async{await alarms.permissions();await notices.show(98765,
+          'اختبار التنبيه','التنبيهات تعمل على جهازك.',AlarmService.details);})]),
+      floatingActionButton:FloatingActionButton.extended(onPressed:()=>_edit(),
+        icon:const Icon(Icons.add),label:const Text('موعد جديد')),
+      body:loading?const Center(child:CircularProgressIndicator()):
+      RefreshIndicator(onRefresh:_load,child:ListView(padding:
+        const EdgeInsets.fromLTRB(15,8,15,90),children:[
+        Container(padding:const EdgeInsets.all(18),
+          decoration:BoxDecoration(color:const Color(0xff176b63),
+            borderRadius:BorderRadius.circular(18)),
+          child:Row(children:[const Expanded(child:Text('نظّم مواعيد عملك بسهولة',
+            style:TextStyle(color:Colors.white,fontSize:18,fontWeight:FontWeight.bold))),
+            Column(children:[Text('$future',style:const TextStyle(
+              color:Colors.white,fontSize:27,fontWeight:FontWeight.bold)),
+              const Text('مواعيد قادمة',style:TextStyle(color:Colors.white70))])])),
+        const SizedBox(height:18),
+        Row(children:[const Expanded(child:Text('المواعيد',
+          style:TextStyle(fontWeight:FontWeight.bold,fontSize:19))),
+          Text(items.length.toString()+' موعد')]),
+        const SizedBox(height:8),
+        if(items.isEmpty)const Card(child:Padding(padding:EdgeInsets.all(25),
+          child:Text('لا توجد مواعيد. اضغط «موعد جديد» للبدء.',
+            textAlign:TextAlign.center)))
+        else ...items.map(_card),
+      ])));
+  }
+  Widget _card(Booking b){
+    final d=b.when.difference(now);
+    final remaining=d.isNegative?'موعد سابق':(d.inDays>0?
+      'متبقي '+d.inDays.toString()+' يوم و'+(d.inHours%24).toString()+' ساعة':
+      d.inHours>0?'متبقي '+d.inHours.toString()+' ساعة و'+
+      (d.inMinutes%60).toString()+' دقيقة':'متبقي '+d.inMinutes.toString()+' دقيقة');
+    return Card(color:Colors.white,elevation:0,margin:const EdgeInsets.only(bottom:10),
+      child:Padding(padding:const EdgeInsets.all(13),child:Column(
+        crossAxisAlignment:CrossAxisAlignment.start,children:[
+        Row(children:[Expanded(child:Text(b.name,style:const TextStyle(
+          fontWeight:FontWeight.bold,fontSize:17))),
+          Switch(value:b.enabled,onChanged:(v)async{setState(()=>b.enabled=v);
+            await store.save(items);await alarms.schedule(b);}),
+          PopupMenuButton<String>(onSelected:(v){if(v=='edit')_edit(b);
+            if(v=='delete')_delete(b);},itemBuilder:(_)=>const[
+            PopupMenuItem(value:'edit',child:Text('تعديل')),
+            PopupMenuItem(value:'delete',child:Text('حذف'))])]),
+        if(b.phone.isNotEmpty)Text('☎  '+b.phone),
+        if(b.address.isNotEmpty)Text('⌖  '+b.address),
+        if(b.details.isNotEmpty)Text(b.details),
+        const Divider(),
+        Text(DateFormat('yyyy/MM/dd - hh:mm a','en').format(b.when)),
+        Row(children:[Expanded(child:Text(remaining,
+          style:const TextStyle(color:Color(0xff176b63),fontWeight:FontWeight.w600))),
+          if(b.audio!=null)IconButton(icon:const Icon(Icons.play_circle_outline),
+            onPressed:()=>player.play(DeviceFileSource(b.audio!))) ]),
+        Text(b.enabled?'التنبيه قبل الموعد بـ '+b.lead.toString()+' دقيقة':
+          'التنبيه متوقف',style:const TextStyle(color:Colors.grey,fontSize:12))
+      ])));
+  }
+}
+
+class Editor extends StatefulWidget {
+  const Editor({super.key,this.old}); final Booking? old;
+  @override State<Editor> createState()=>_EditorState();
+}
+class _EditorState extends State<Editor>{
+  final keyForm=GlobalKey<FormState>();
+  final name=TextEditingController(),phone=TextEditingController(),
+    address=TextEditingController(),details=TextEditingController();
+  final recorder=AudioRecorder();
+  DateTime when=DateTime.now().add(const Duration(hours:1));
+  int lead=30;bool enabled=true,recording=false;String? audio;
+  @override void initState(){super.initState();final b=widget.old;if(b!=null){
+    name.text=b.name;phone.text=b.phone;address.text=b.address;
+    details.text=b.details;when=b.when;lead=b.lead;enabled=b.enabled;audio=b.audio;}}
+  Future<void> _date()async{final d=await showDatePicker(context:context,
+    initialDate:when,firstDate:DateTime.now().subtract(const Duration(days:1)),
+    lastDate:DateTime.now().add(const Duration(days:1095)));
+    if(d!=null)setState(()=>when=DateTime(d.year,d.month,d.day,when.hour,when.minute));}
+  Future<void> _time()async{final t=await showTimePicker(context:context,
+    initialTime:TimeOfDay.fromDateTime(when));
+    if(t!=null)setState(()=>when=DateTime(when.year,when.month,when.day,t.hour,t.minute));}
+  Future<void> _record()async{
+    if(recording){final p=await recorder.stop();setState(()=>{recording=false,audio=p??audio});return;}
+    if(!await recorder.hasPermission()){if(mounted)ScaffoldMessenger.of(context)
+      .showSnackBar(const SnackBar(content:Text('اسمح باستخدام الميكروفون')));return;}
+    final dir=await getApplicationDocumentsDirectory();
+    final path=dir.path+'/booking_'+DateTime.now().microsecondsSinceEpoch.toString()+'.m4a';
+    await recorder.start(const RecordConfig(encoder:AudioEncoder.aacLc),path:path);
+    setState(()=>recording=true);
+  }
+  void _save(){if(!keyForm.currentState!.validate())return;
+    if(!when.isAfter(DateTime.now())){ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content:Text('اختر موعداً في المستقبل')));return;}
+    Navigator.pop(context,Booking(id:widget.old?.id??
+      DateTime.now().microsecondsSinceEpoch.toString(),name:name.text.trim(),
+      phone:phone.text.trim(),address:address.text.trim(),details:details.text.trim(),
+      when:when,lead:lead,enabled:enabled,audio:audio));}
+  @override void dispose(){if(recording)recorder.stop();recorder.dispose();
+    name.dispose();phone.dispose();address.dispose();details.dispose();super.dispose();}
+  @override Widget build(BuildContext c)=>Scaffold(
+    appBar:AppBar(title:Text(widget.old==null?'إضافة موعد':'تعديل الموعد')),
+    bottomNavigationBar:SafeArea(minimum:const EdgeInsets.all(15),
+      child:FilledButton.icon(onPressed:_save,icon:const Icon(Icons.save),
+        label:const Padding(padding:EdgeInsets.all(13),child:Text('حفظ الموعد')))),
+    body:Form(key:keyForm,child:ListView(padding:const EdgeInsets.all(15),
+      children:[
+      const Text('بيانات الزبون',style:TextStyle(fontSize:17,fontWeight:FontWeight.bold)),
+      const SizedBox(height:10),
+      TextFormField(controller:name,decoration:const InputDecoration(
+        labelText:'اسم الزبون *',prefixIcon:Icon(Icons.person_outline)),
+        validator:(v)=>v==null||v.trim().isEmpty?'أدخل اسم الزبون':null),
+      const SizedBox(height:10),
+      TextField(controller:phone,keyboardType:TextInputType.phone,
+        decoration:const InputDecoration(labelText:'رقم الهاتف',prefixIcon:Icon(Icons.phone))),
+      const SizedBox(height:10),
+      TextField(controller:address,decoration:const InputDecoration(
+        labelText:'العنوان / المنطقة',prefixIcon:Icon(Icons.location_on_outlined))),
+      const SizedBox(height:10),
+      TextField(controller:details,minLines:2,maxLines:4,decoration:
+        const InputDecoration(labelText:'تفاصيل العمل والملاحظات',alignLabelWithHint:true)),
+      const SizedBox(height:20),
+      const Text('موعد العمل',style:TextStyle(fontSize:17,fontWeight:FontWeight.bold)),
+      const SizedBox(height:10),
+      Row(children:[Expanded(child:OutlinedButton.icon(onPressed:_date,
+        icon:const Icon(Icons.calendar_month),
+        label:Text(DateFormat('yyyy/MM/dd','en').format(when)))),
+        const SizedBox(width:8),Expanded(child:OutlinedButton.icon(onPressed:_time,
+        icon:const Icon(Icons.access_time),
+        label:Text(DateFormat('hh:mm a','en').format(when))))]),
+      const SizedBox(height:10),
+      DropdownButtonFormField<int>(value:lead,decoration:
+        const InputDecoration(labelText:'التذكير قبل الموعد'),
+        items:const[DropdownMenuItem(value:0,child:Text('وقت الموعد')),
+          DropdownMenuItem(value:15,child:Text('15 دقيقة')),
+          DropdownMenuItem(value:30,child:Text('30 دقيقة')),
+          DropdownMenuItem(value:60,child:Text('ساعة')),
+          DropdownMenuItem(value:1440,child:Text('يوم كامل'))],
+        onChanged:(v)=>setState(()=>lead=v??30)),
+      SwitchListTile(title:const Text('تفعيل التنبيه'),value:enabled,
+        onChanged:(v)=>setState(()=>enabled=v)),
+      const SizedBox(height:12),
+      Card(child:ListTile(leading:Icon(recording?Icons.stop:Icons.mic,
+        color:recording?Colors.red:Colors.teal),
+        title:Text(recording?'إيقاف التسجيل':'تسجيل ملاحظة صوتية'),
+        subtitle:Text(recording?'جارٍ التسجيل...':audio==null?
+          'سجّل تفاصيل العمل بصوتك':'يوجد تسجيل محفوظ'),
+        onTap:_record,trailing:IconButton(onPressed:_record,
+          icon:Icon(recording?Icons.stop:Icons.fiber_manual_record))))
+    ])));
 }
