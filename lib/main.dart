@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' as ui;
 import 'package:audioplayers/audioplayers.dart';
+import 'appointment_alert_page.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:intl/intl.dart';
@@ -14,6 +15,20 @@ import 'package:timezone/data/latest.dart' as tzdata;
 import 'package:timezone/timezone.dart' as tz;
 
 final notices = FlutterLocalNotificationsPlugin();
+final appNavigatorKey = GlobalKey<NavigatorState>();
+String? pendingAlarmId;
+
+Future<void> openAlarm(String id) async {
+  final list = await Store().load();
+  for (final b in list) {
+    if (b.id == id) {
+      appNavigatorKey.currentState?.push(MaterialPageRoute(builder: (_) =>
+        AppointmentAlertPage(name: b.name, phone: b.phone, address: b.address,
+          details: b.details, audioPath: b.audio)));
+      return;
+    }
+  }
+}
 const _key = 'appointments_v1';
 
 Future<void> main() async {
@@ -21,7 +36,13 @@ Future<void> main() async {
   tzdata.initializeTimeZones();
   tz.setLocalLocation(tz.getLocation('Asia/Baghdad'));
   await notices.initialize(const InitializationSettings(
-    android: AndroidInitializationSettings('@mipmap/ic_launcher')));
+    android: AndroidInitializationSettings('@mipmap/ic_launcher')),
+    onDidReceiveNotificationResponse: (response) {
+      final id = response.payload;
+      if (id == null) return;
+      if (appNavigatorKey.currentState == null) { pendingAlarmId = id; }
+      else { openAlarm(id); }
+    });
   runApp(const App());
 }
 
@@ -98,6 +119,7 @@ class App extends StatelessWidget {
     theme:ThemeData(useMaterial3:true,
       colorScheme:ColorScheme.fromSeed(seedColor:const Color(0xff176b63)),
       scaffoldBackgroundColor:const Color(0xfff5f7f6)),
+    navigatorKey:appNavigatorKey,
     home:const Directionality(textDirection:ui.TextDirection.rtl,child:Home()));
 }
 
@@ -118,6 +140,11 @@ class _HomeState extends State<Home> {
     setState(() { items=list; loading=false; });
     await alarms.permissions();
     for(final b in list){await alarms.schedule(b);}
+    final pending = pendingAlarmId;
+    if (pending != null) {
+      pendingAlarmId = null;
+      WidgetsBinding.instance.addPostFrameCallback((_) => openAlarm(pending));
+    }
   }
   Future<void> _edit([Booking? old]) async {
     final b=await Navigator.push<Booking>(context,MaterialPageRoute(
