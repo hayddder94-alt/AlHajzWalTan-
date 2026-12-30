@@ -13,6 +13,22 @@ permissions:
   contents: read
 
 jobs:
+  security:
+    name: ECC AgentShield security scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Scan agent configuration and repository security surfaces
+        uses: affaan-m/agentshield@v1
+        with:
+          path: "."
+          min-severity: "medium"
+          fail-on-findings: true
+
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 45
