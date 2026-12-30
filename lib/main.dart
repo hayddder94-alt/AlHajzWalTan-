@@ -198,7 +198,16 @@ class _HomeState extends State<Home> {
       await notices.cancelAll();
       await prefs.setBool(_alarmMigrationKey,true);
     }
-    for(final b in list){try{await alarms.schedule(b);}catch(_){}}
+    var failedSchedules=0;
+    for(final b in list){
+      try{await alarms.schedule(b);}catch(_){failedSchedules++;}
+    }
+    if(failedSchedules>0&&mounted){
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content:Text('تعذر إعداد '+
+          failedSchedules.toString()+
+          ' تنبيه. راجع أذونات المنبهات الدقيقة وملء الشاشة.')));
+    }
     _handleRinging(Alarm.ringing.value);
   }
   void _handleAlarmEvent(AlarmEvent event){
