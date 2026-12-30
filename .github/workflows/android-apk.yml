@@ -25,14 +25,16 @@ jobs:
           channel: stable
           cache: true
       - name: Generate Android platform files
-        run: flutter create --platforms=android .
+        run: flutter create --org com.alhajz --platforms=android .
       - name: Configure Android permissions and Java desugaring
         shell: bash
         run: |
           python3 - <<'PY'
           from pathlib import Path
+          import re
           manifest = Path("android/app/src/main/AndroidManifest.xml")
           data = manifest.read_text()
+          data = re.sub(r'android:label="[^"]+"', 'android:label="الحجز والتنبيه"', data, count=1)
           permissions = """    <uses-permission android:name="android.permission.RECORD_AUDIO"/>
               <uses-permission android:name="android.permission.INTERNET"/>"""
           if "android.permission.RECORD_AUDIO" not in data:
