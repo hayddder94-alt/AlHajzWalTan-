@@ -10,12 +10,14 @@ class AppointmentAlertPage extends StatefulWidget {
     required this.address,
     required this.details,
     this.audioPath,
+    required this.onSnooze,
   });
   final String name;
   final String phone;
   final String address;
   final String details;
   final String? audioPath;
+  final Future<void> Function(int minutes) onSnooze;
 
   @override
   State<AppointmentAlertPage> createState() => _AppointmentAlertPageState();
@@ -95,6 +97,15 @@ class _AppointmentAlertPageState extends State<AppointmentAlertPage> {
             icon: const Icon(Icons.play_arrow),
             label: const Text('تشغيل التسجيل الصوتي'),
           ),
+          Row(children: [
+            Expanded(child: OutlinedButton(
+              onPressed: () async { await widget.onSnooze(1); if (mounted) Navigator.pop(context); },
+              child: const Text('تأجيل دقيقة'))),
+            const SizedBox(width: 8),
+            Expanded(child: OutlinedButton(
+              onPressed: () async { await widget.onSnooze(5); if (mounted) Navigator.pop(context); },
+              child: const Text('تأجيل 5 دقائق'))),
+          ]),
           OutlinedButton.icon(
             onPressed: () => Navigator.pop(context),
             icon: const Icon(Icons.check),
