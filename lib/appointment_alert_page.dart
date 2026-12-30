@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:ui' as ui;
 import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/material.dart';
 
@@ -54,7 +55,9 @@ class _AppointmentAlertPageState extends State<AppointmentAlertPage> {
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
+  Widget build(BuildContext context) => Directionality(
+    textDirection: ui.TextDirection.rtl,
+    child: Scaffold(
     backgroundColor: const Color(0xfff4f7f6),
     appBar: AppBar(title: const Text('تنبيه موعد مهم')),
     body: SafeArea(
@@ -114,5 +117,5 @@ class _AppointmentAlertPageState extends State<AppointmentAlertPage> {
         ],
       ),
     ),
-  );
+  ));
 }
