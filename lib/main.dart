@@ -24,7 +24,8 @@ Future<void> openAlarm(String id) async {
     if (b.id == id) {
       appNavigatorKey.currentState?.push(MaterialPageRoute(builder: (_) =>
         AppointmentAlertPage(name: b.name, phone: b.phone, address: b.address,
-          details: b.details, audioPath: b.audio)));
+          details: b.details, audioPath: b.audio,
+          onSnooze: (minutes) => AlarmService().snooze(b, minutes))));
       return;
     }
   }
@@ -92,6 +93,13 @@ class AlarmService {
       AndroidFlutterLocalNotificationsPlugin>();
     await a?.requestNotificationsPermission();
     await a?.requestExactAlarmsPermission();
+  }
+  Future<void> snooze(Booking b, int minutes) async {
+    final at=tz.TZDateTime.now(tz.local).add(Duration(minutes:minutes));
+    await notices.zonedSchedule(b.id.hashCode ^ (minutes * 7919),
+      'تأجيل تنبيه: '+b.name,(b.address+' '+b.details).trim(),at,details,
+      androidScheduleMode:AndroidScheduleMode.inexactAllowWhileIdle,
+      payload:b.id);
   }
   Future<void> schedule(Booking b) async {
     await notices.cancel(b.id.hashCode);
