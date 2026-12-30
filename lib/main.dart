@@ -38,6 +38,44 @@ String? _storedAudioName(dynamic value) {
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+
+  // Keep a visible diagnostic screen instead of a blank route when a widget
+  // throws during build. The details are shown on-device for troubleshooting.
+  ErrorWidget.builder = (FlutterErrorDetails details) {
+    final message = details.exceptionAsString();
+    return Directionality(
+      textDirection: ui.TextDirection.rtl,
+      child: Material(
+        color: const Color(0xfff5f7f6),
+        child: SafeArea(
+          child: Center(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.all(24),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Icon(Icons.error_outline, color: Colors.red, size: 48),
+                  const SizedBox(height: 12),
+                  const Text(
+                    'حدث خطأ أثناء فتح الصفحة',
+                    style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
+                    textAlign: TextAlign.center,
+                  ),
+                  const SizedBox(height: 12),
+                  const Text(
+                    'أغلق هذه الصفحة وارجع للرئيسية. أرسل صورة لهذه الرسالة لفحص سبب المشكلة.',
+                    textAlign: TextAlign.center,
+                  ),
+                  const SizedBox(height: 16),
+                  SelectableText(message, textDirection: ui.TextDirection.ltr),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  };
   await notices.initialize(const InitializationSettings(
     android: AndroidInitializationSettings('@mipmap/ic_launcher')),
     );
