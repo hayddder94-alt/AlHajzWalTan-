@@ -183,6 +183,7 @@ class _HomeState extends State<Home> {
   StreamSubscription<AlarmSet>? ringSubscription;
   StreamSubscription<AlarmEvent>? eventSubscription;
   int? activeAlarmId;
+  bool alertRouteOpen=false;
   @override void initState(){super.initState();
     ringSubscription=Alarm.ringing.listen(_handleRinging);
     eventSubscription=Alarm.events.listen(_handleAlarmEvent);
@@ -216,7 +217,8 @@ class _HomeState extends State<Home> {
     if(activeAlarmId!=null&&!set.containsId(activeAlarmId!)){
       activeAlarmId=null;
       final nav=appNavigatorKey.currentState;
-      if(nav!=null&&nav.canPop())nav.pop();
+      if(alertRouteOpen&&nav!=null&&nav.canPop())nav.pop();
+      alertRouteOpen=false;
     }
     if(set.alarms.isEmpty)return;
     final current=set.alarms.first;
@@ -244,9 +246,10 @@ class _HomeState extends State<Home> {
       final file=File(dir.path+'/'+b.audio!);
       if(await file.exists())audioPath=file.path;
     }
-    if(!mounted)return;
+    if(!mounted||!Alarm.ringing.value.containsId(id))return;
     final nav=appNavigatorKey.currentState;
     if(nav==null)return;
+    alertRouteOpen=true;
     await nav.push<void>(MaterialPageRoute(builder:(_)=>AppointmentAlertPage(
       name:b.name,phone:b.phone,address:b.address,details:b.details,
       when:b.when,audioPath:audioPath,
@@ -263,6 +266,8 @@ class _HomeState extends State<Home> {
             volumeSettings:const VolumeSettings.fixed()));
         }else{await alarms.snooze(b,minutes);}
       })));
+    alertRouteOpen=false;
+    if(activeAlarmId==id)activeAlarmId=null;
   }
   Future<void> _deleteAudio(String? name)async{
     if(name==null)return;
@@ -506,6 +511,14 @@ class _EditorState extends State<Editor>{
       const SizedBox(height:10),
       TextField(controller:address,decoration:const InputDecoration(
         labelText:'العنوان / المنطقة',prefixIcon:Icon(Icons.location_on_outlined))),
+      const SizedBox(height:6),
+      Wrap(spacing:6,runSpacing:4,children:[
+        'النجف','الكوفة','المناذرة','الحيدرية'
+      ].map((area)=>ChoiceChip(
+        label:Text(area),
+        selected:address.text==area,
+        onSelected:(selected)=>setState(()=>address.text=selected?area:''),
+      )).toList()),
       const SizedBox(height:10),
       TextField(controller:details,minLines:2,maxLines:4,decoration:
         const InputDecoration(labelText:'تفاصيل العمل والملاحظات',alignLabelWithHint:true)),
