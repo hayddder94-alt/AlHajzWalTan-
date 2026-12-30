@@ -34,34 +34,17 @@ jobs:
           manifest = Path("android/app/src/main/AndroidManifest.xml")
           data = manifest.read_text()
           permissions = """    <uses-permission android:name="android.permission.RECORD_AUDIO"/>
-              <uses-permission android:name="android.permission.INTERNET"/>
-              <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
-              <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM"/>
-              <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT"/>
-              <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
-              <uses-permission android:name="android.permission.WAKE_LOCK"/>"""
+              <uses-permission android:name="android.permission.INTERNET"/>"""
           if "android.permission.RECORD_AUDIO" not in data:
               data = data.replace("<application", permissions + "\n    <application", 1)
           queries = """
               <queries>
                   <intent><action android:name="android.speech.RecognitionService"/></intent>
+                  <intent><action android:name="android.intent.action.TTS_SERVICE"/></intent>
               </queries>
           """
           if "<queries>" not in data:
               data = data.replace("<application", queries + "\n    <application", 1)
-          receivers = """
-                  <receiver android:exported="false" android:name="com.dexterous.flutterlocalnotifications.ScheduledNotificationReceiver"/>
-                  <receiver android:exported="false" android:name="com.dexterous.flutterlocalnotifications.ScheduledNotificationBootReceiver">
-                      <intent-filter>
-                          <action android:name="android.intent.action.BOOT_COMPLETED"/>
-                          <action android:name="android.intent.action.MY_PACKAGE_REPLACED"/>
-                          <action android:name="android.intent.action.QUICKBOOT_POWERON"/>
-                          <action android:name="com.htc.intent.action.QUICKBOOT_POWERON"/>
-                      </intent-filter>
-                  </receiver>
-          """
-          if "ScheduledNotificationBootReceiver" not in data:
-              data = data.replace("</application>", receivers + "\n    </application>", 1)
           manifest.write_text(data)
           gradle = Path("android/app/build.gradle.kts")
           if gradle.exists():
@@ -76,16 +59,24 @@ jobs:
         run: flutter pub get
       - name: Format Dart source
         run: dart format lib test
+      - name: Verify Dart formatting
+        run: dart format --output=none --set-exit-if-changed lib test
       - name: Analyze
         run: flutter analyze --no-fatal-infos --no-fatal-warnings
       - name: Test
-        run: flutter test
+        run: flutter test --coverage
       - name: Build release APK
         run: flutter build apk --release
+      - name: Verify APK output
+        run: |
+          APK=build/app/outputs/flutter-apk/app-release.apk
+          test -s "$APK"
+          ls -lh "$APK"
+          sha256sum "$APK"
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: alhajz-wal-tan-release-apk
           path: build/app/outputs/flutter-apk/app-release.apk
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 30
