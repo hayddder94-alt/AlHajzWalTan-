@@ -49,7 +49,7 @@ jobs:
                   </receiver>
           """
           if "ScheduledNotificationBootReceiver" not in data:
-              data = data.replace("</application>", receivers + "\\n    </application>", 1)
+              data = data.replace("</application>", receivers + "\n    </application>", 1)
           manifest.write_text(data)
           gradle = Path("android/app/build.gradle.kts")
           if gradle.exists():
