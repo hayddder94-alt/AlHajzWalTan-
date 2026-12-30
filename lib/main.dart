@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:ui' as ui;
 import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
@@ -96,7 +97,7 @@ class App extends StatelessWidget {
     theme:ThemeData(useMaterial3:true,
       colorScheme:ColorScheme.fromSeed(seedColor:const Color(0xff176b63)),
       scaffoldBackgroundColor:const Color(0xfff5f7f6)),
-    home:const Directionality(textDirection:TextDirection.rtl,child:Home()));
+    home:const Directionality(textDirection:ui.TextDirection.rtl,child:Home()));
 }
 
 class Home extends StatefulWidget {
