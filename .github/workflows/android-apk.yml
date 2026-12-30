@@ -23,7 +23,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
       - name: Scan agent configuration and repository security surfaces
-        uses: affaan-m/agentshield@v1
+        uses: affaan-m/agentshield@0b5e1bc95a712285d6bf6289f67d6694de4cf8ef # v1.3.0
         with:
           path: "."
           min-severity: "medium"
