@@ -1,7 +1,44 @@
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:alhajz_wal_tanbih/main.dart';
 
 void main() {
+  group('Appointment editor rendering', () {
+    testWidgets('new appointment editor renders all primary controls', (tester) async {
+      await tester.pumpWidget(const MaterialApp(home: Editor()));
+      await tester.pumpAndSettle();
+
+      expect(find.text('إضافة موعد'), findsOneWidget);
+      expect(find.text('اسم الزبون *'), findsOneWidget);
+      expect(find.text('رقم الهاتف'), findsOneWidget);
+      expect(find.text('العنوان / المنطقة'), findsOneWidget);
+      expect(find.text('تفاصيل العمل والملاحظات'), findsOneWidget);
+      expect(find.text('حفظ الموعد'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('existing appointment editor loads saved values', (tester) async {
+      final old = Booking(
+        id: 'editor-test',
+        name: 'زبون اختبار',
+        phone: '07700000000',
+        address: 'النجف',
+        details: 'فحص محرر الموعد',
+        when: DateTime.now().add(const Duration(days: 1)),
+        lead: 300,
+        enabled: true,
+      );
+      await tester.pumpWidget(MaterialApp(home: Editor(old: old)));
+      await tester.pumpAndSettle();
+
+      expect(find.text('تعديل الموعد'), findsOneWidget);
+      expect(find.text('زبون اختبار'), findsOneWidget);
+      expect(find.text('07700000000'), findsOneWidget);
+      expect(find.text('فحص محرر الموعد'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+  });
+
   group('Booking persistence', () {
     test('JSON round trip keeps appointment data and normalizes old audio paths', () {
       final booking = Booking(
