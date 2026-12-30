@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' as ui;
+import 'package:alarm/alarm.dart';
+import 'package:alarm/utils/alarm_set.dart';
 import 'package:audioplayers/audioplayers.dart';
 import 'appointment_alert_page.dart';
 import 'package:flutter/material.dart';
@@ -11,39 +13,35 @@ import 'package:path_provider/path_provider.dart';
 import 'package:record/record.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:speech_to_text/speech_to_text.dart';
-import 'package:timezone/data/latest.dart' as tzdata;
-import 'package:timezone/timezone.dart' as tz;
 
 final notices = FlutterLocalNotificationsPlugin();
 final appNavigatorKey = GlobalKey<NavigatorState>();
-String? pendingAlarmId;
-
-Future<void> openAlarm(String id) async {
-  final list = await Store().load();
-  for (final b in list) {
-    if (b.id == id) {
-      appNavigatorKey.currentState?.push(MaterialPageRoute(builder: (_) =>
-        AppointmentAlertPage(name: b.name, phone: b.phone, address: b.address,
-          details: b.details, audioPath: b.audio,
-          onSnooze: (minutes) => AlarmService().snooze(b, minutes))));
-      return;
-    }
-  }
-}
+const int testAlarmId = 2147483647;
 const _key = 'appointments_v1';
+const _alarmMigrationKey = 'alarm_engine_migrated_v1';
+
+int alarmIdFor(String value) {
+  var hash = 0x811c9dc5;
+  for (final unit in value.codeUnits) {
+    hash ^= unit;
+    hash = (hash * 0x01000193) & 0x7fffffff;
+  }
+  if (hash == 0) return 2;
+  if (hash == testAlarmId) return testAlarmId - 1;
+  return hash;
+}
+
+String? _storedAudioName(dynamic value) {
+  if (value is! String || value.trim().isEmpty) return null;
+  return value.replaceAll('\\\\', '/').split('/').last;
+}
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  tzdata.initializeTimeZones();
-  tz.setLocalLocation(tz.getLocation('Asia/Baghdad'));
   await notices.initialize(const InitializationSettings(
     android: AndroidInitializationSettings('@mipmap/ic_launcher')),
-    onDidReceiveNotificationResponse: (response) {
-      final id = response.payload;
-      if (id == null) return;
-      if (appNavigatorKey.currentState == null) { pendingAlarmId = id; }
-      else { openAlarm(id); }
-    });
+    );
+  await Alarm.init();
   runApp(const App());
 }
 
@@ -63,8 +61,8 @@ class Booking {
   factory Booking.fromJson(Map<String,dynamic> j) => Booking(
     id:j['id'],name:j['name']??'',phone:j['phone']??'',
     address:j['address']??'',details:j['details']??'',
-    when:DateTime.parse(j['when']),lead:j['lead']??30,
-    enabled:j['enabled']??true,audio:j['audio']);
+    when:DateTime.parse(j['when']),lead:j['lead']??1800,
+    enabled:j['enabled']??true,audio:_storedAudioName(j['audio']));
 }
 
 class Store {
@@ -82,41 +80,77 @@ class Store {
 }
 
 class AlarmService {
-  static const details=NotificationDetails(android:AndroidNotificationDetails(
-    'appointments','تنبيهات المواعيد',
-    channelDescription:'تذكير بمواعيد الزبائن',
-    importance:Importance.max,priority:Priority.high,
-    playSound:true,enableVibration:true,fullScreenIntent:true,
-    category:AndroidNotificationCategory.alarm));
   Future<void> permissions() async {
-    final a=notices.resolvePlatformSpecificImplementation<
+    final android = notices.resolvePlatformSpecificImplementation<
       AndroidFlutterLocalNotificationsPlugin>();
-    await a?.requestNotificationsPermission();
-    await a?.requestExactAlarmsPermission();
+    await android?.requestNotificationsPermission();
+    await android?.requestExactAlarmsPermission();
+    await android?.requestFullScreenIntentPermission();
   }
-  Future<void> snooze(Booking b, int minutes) async {
-    final at=tz.TZDateTime.now(tz.local).add(Duration(minutes:minutes));
-    await notices.zonedSchedule(b.id.hashCode ^ (minutes * 7919),
-      'تأجيل تنبيه: '+b.name,(b.address+' '+b.details).trim(),at,details,
-      androidScheduleMode:AndroidScheduleMode.inexactAllowWhileIdle,
-      payload:b.id);
+
+  AlarmSettings _settings(Booking b, DateTime at, {String? title, String? body}) {
+    final summary = [b.address.trim(), b.details.trim()]
+      .where((part) => part.isNotEmpty).join(' — ');
+    return AlarmSettings(
+      id: alarmIdFor(b.id),
+      dateTime: at,
+      assetAudioPath: b.audio,
+      loopAudio: true,
+      vibrate: true,
+      warningNotificationOnKill: false,
+      androidFullScreenIntent: true,
+      androidStopAlarmOnTermination: false,
+      androidStaleAfter: const Duration(hours: 12),
+      notificationSettings: NotificationSettings(
+        title: title ?? 'موعد زبون: ' + b.name,
+        body: body ?? (summary.isEmpty ? 'حان وقت متابعة الموعد' : summary),
+        stopButton: 'إيقاف التنبيه',
+      ),
+      volumeSettings: const VolumeSettings.fixed(),
+    );
   }
+
   Future<void> schedule(Booking b) async {
-    await notices.cancel(b.id.hashCode);
-    final at=b.when.subtract(Duration(seconds:b.lead));
-    if(!b.enabled||!at.isAfter(DateTime.now()))return;
-    final scheduled=tz.TZDateTime.from(at,tz.local);
-    try {
-      await notices.zonedSchedule(b.id.hashCode,'موعد زبون: '+b.name,
-        (b.address+' '+b.details).trim(),scheduled,details,
-        androidScheduleMode:AndroidScheduleMode.exactAllowWhileIdle,
-        payload:b.id);
-    } catch (_) {
-      await notices.zonedSchedule(b.id.hashCode,'موعد زبون: '+b.name,
-        (b.address+' '+b.details).trim(),scheduled,details,
-        androidScheduleMode:AndroidScheduleMode.inexactAllowWhileIdle,
-        payload:b.id);
+    final at = b.when.subtract(Duration(seconds: b.lead));
+    if (!b.enabled || !at.isAfter(DateTime.now())) {
+      await Alarm.stop(alarmIdFor(b.id));
+      return;
     }
+    final ok = await Alarm.set(alarmSettings: _settings(b, at));
+    if (!ok) throw StateError('تعذر تسجيل التنبيه في Android');
+  }
+
+  Future<void> cancel(Booking b) async {
+    await Alarm.stop(alarmIdFor(b.id));
+  }
+
+  Future<void> snooze(Booking b, int minutes) async {
+    final ok = await Alarm.set(
+      alarmSettings: _settings(
+        b,
+        DateTime.now().add(Duration(minutes: minutes)),
+        title: 'تأجيل موعد: ' + b.name,
+        body: 'تم تأجيل التنبيه لمدة ' + minutes.toString() + ' دقيقة',
+      ),
+    );
+    if (!ok) throw StateError('تعذر تأجيل التنبيه');
+  }
+
+  Future<void> test() async {
+    final now = DateTime.now().add(const Duration(seconds: 5));
+    final demo = Booking(
+      id: 'test_alarm', name: 'اختبار التنبيه', phone: '', address: '',
+      details: 'إذا ظهر هذا التنبيه وسمعت الصوت، فإن محرك التنبيهات يعمل.',
+      when: now, lead: 0, enabled: true,
+    );
+    final ok = await Alarm.set(
+      alarmSettings: _settings(
+        demo, now,
+        title: 'اختبار الحجز والتنبيه',
+        body: 'سيظهر اختبار التنبيه خلال خمس ثوانٍ',
+      ),
+    );
+    if (!ok) throw StateError('تعذر تشغيل اختبار التنبيه');
   }
 }
 
