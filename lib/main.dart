@@ -104,7 +104,7 @@ class _HomeState extends State<Home> {
       if(mounted)setState(()=>now=DateTime.now());});}
   Future<void> _load() async {
     final list=await store.load(); if(!mounted)return;
-    setState(()=>{items=list,loading=false});
+    setState(() { items=list; loading=false; });
     for(final b in list){await alarms.schedule(b);}
   }
   Future<void> _edit([Booking? old]) async {
@@ -213,7 +213,7 @@ class _EditorState extends State<Editor>{
     initialTime:TimeOfDay.fromDateTime(when));
     if(t!=null)setState(()=>when=DateTime(when.year,when.month,when.day,t.hour,t.minute));}
   Future<void> _record()async{
-    if(recording){final p=await recorder.stop();setState(()=>{recording=false,audio=p??audio});return;}
+    if(recording){final p=await recorder.stop();setState(() { recording=false; audio=p??audio; });return;}
     if(!await recorder.hasPermission()){if(mounted)ScaffoldMessenger.of(context)
       .showSnackBar(const SnackBar(content:Text('اسمح باستخدام الميكروفون')));return;}
     final dir=await getApplicationDocumentsDirectory();
