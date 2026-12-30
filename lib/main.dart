@@ -72,12 +72,20 @@ class AlarmService {
   }
   Future<void> schedule(Booking b) async {
     await notices.cancel(b.id.hashCode);
-    final at=b.when.subtract(Duration(minutes:b.lead));
+    final at=b.when.subtract(Duration(seconds:b.lead));
     if(!b.enabled||!at.isAfter(DateTime.now()))return;
-    await notices.zonedSchedule(b.id.hashCode,'موعد زبون: '+b.name,
-      (b.address+' '+b.details).trim(),tz.TZDateTime.from(at,tz.local),
-      details,androidScheduleMode:AndroidScheduleMode.exactAllowWhileIdle,
-      payload:b.id);
+    final scheduled=tz.TZDateTime.from(at,tz.local);
+    try {
+      await notices.zonedSchedule(b.id.hashCode,'موعد زبون: '+b.name,
+        (b.address+' '+b.details).trim(),scheduled,details,
+        androidScheduleMode:AndroidScheduleMode.exactAllowWhileIdle,
+        payload:b.id);
+    } catch (_) {
+      await notices.zonedSchedule(b.id.hashCode,'موعد زبون: '+b.name,
+        (b.address+' '+b.details).trim(),scheduled,details,
+        androidScheduleMode:AndroidScheduleMode.inexactAllowWhileIdle,
+        payload:b.id);
+    }
   }
 }
 
@@ -96,6 +104,7 @@ class Home extends StatefulWidget {
   @override State<Home> createState()=>_HomeState();
 }
 class _HomeState extends State<Home> {
+  String _leadLabel(int seconds) => seconds < 60 ? '$seconds ثانية' : seconds < 3600 ? '${seconds ~/ 60} دقيقة' : '${seconds ~/ 3600} ساعة';
   final store=Store(), alarms=AlarmService(), player=AudioPlayer();
   List<Booking> items=[]; bool loading=true; Timer? clock;
   DateTime now=DateTime.now();
@@ -105,6 +114,7 @@ class _HomeState extends State<Home> {
   Future<void> _load() async {
     final list=await store.load(); if(!mounted)return;
     setState(() { items=list; loading=false; });
+    await alarms.permissions();
     for(final b in list){await alarms.schedule(b);}
   }
   Future<void> _edit([Booking? old]) async {
@@ -185,7 +195,7 @@ class _HomeState extends State<Home> {
           style:const TextStyle(color:Color(0xff176b63),fontWeight:FontWeight.w600))),
           if(b.audio!=null)IconButton(icon:const Icon(Icons.play_circle_outline),
             onPressed:()=>player.play(DeviceFileSource(b.audio!))) ]),
-        Text(b.enabled?'التنبيه قبل الموعد بـ '+b.lead.toString()+' دقيقة':
+        Text(b.enabled?'التنبيه قبل الموعد بـ '+_leadLabel(b.lead):
           'التنبيه متوقف',style:const TextStyle(color:Colors.grey,fontSize:12))
       ])));
   }
@@ -201,7 +211,7 @@ class _EditorState extends State<Editor>{
     address=TextEditingController(),details=TextEditingController();
   final recorder=AudioRecorder();
   DateTime when=DateTime.now().add(const Duration(hours:1));
-  int lead=30;bool enabled=true,recording=false;String? audio;
+  int lead=1800;bool enabled=true,recording=false;String? audio;
   @override void initState(){super.initState();final b=widget.old;if(b!=null){
     name.text=b.name;phone.text=b.phone;address.text=b.address;
     details.text=b.details;when=b.when;lead=b.lead;enabled=b.enabled;audio=b.audio;}}
@@ -263,11 +273,10 @@ class _EditorState extends State<Editor>{
       const SizedBox(height:10),
       DropdownButtonFormField<int>(value:lead,decoration:
         const InputDecoration(labelText:'التذكير قبل الموعد'),
-        items:const[DropdownMenuItem(value:0,child:Text('وقت الموعد')),
-          DropdownMenuItem(value:15,child:Text('15 دقيقة')),
-          DropdownMenuItem(value:30,child:Text('30 دقيقة')),
-          DropdownMenuItem(value:60,child:Text('ساعة')),
-          DropdownMenuItem(value:1440,child:Text('يوم كامل'))],
+        items:const[DropdownMenuItem(value:15,child:Text('15 ثانية')),
+          DropdownMenuItem(value:300,child:Text('5 دقائق')),
+          DropdownMenuItem(value:1800,child:Text('30 دقيقة')),
+          DropdownMenuItem(value:3600,child:Text('ساعة'))],
         onChanged:(v)=>setState(()=>lead=v??30)),
       SwitchListTile(title:const Text('تفعيل التنبيه'),value:enabled,
         onChanged:(v)=>setState(()=>enabled=v)),
