@@ -44,7 +44,7 @@ jobs:
               </queries>
           """
           if "<queries>" not in data:
-              data = data.replace("<application", queries + "\\n    <application", 1)
+              data = data.replace("<application", queries + "\n    <application", 1)
           receivers = """
                   <receiver android:exported="false" android:name="com.dexterous.flutterlocalnotifications.ScheduledNotificationReceiver"/>
                   <receiver android:exported="false" android:name="com.dexterous.flutterlocalnotifications.ScheduledNotificationBootReceiver">
