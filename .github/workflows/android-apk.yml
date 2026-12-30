@@ -45,6 +45,8 @@ jobs:
           """
           if "<queries>" not in data:
               data = data.replace("<application", queries + "\n    <application", 1)
+          if "android:showWhenLocked" not in data:
+              data = data.replace("<activity", '<activity android:showWhenLocked="true" android:turnScreenOn="true"', 1)
           manifest.write_text(data)
           gradle = Path("android/app/build.gradle.kts")
           if gradle.exists():
