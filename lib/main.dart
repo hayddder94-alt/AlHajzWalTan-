@@ -292,7 +292,17 @@ class _HomeState extends State<Home> {
     setState((){final i=items.indexWhere((x)=>x.id==b.id);
       if(i<0){items.add(b);}else{items[i]=b;}
       items.sort((a,b)=>a.when.compareTo(b.when));});
-    await store.save(items);await alarms.permissions();await alarms.schedule(b);
+    await store.save(items);
+    if(old?.audio!=null&&old!.audio!=b.audio)await _deleteAudio(old.audio);
+    try{
+      if(b.enabled)await alarms.permissions();
+      await alarms.schedule(b);
+      if(mounted)ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content:Text('تم حفظ الموعد وجدولة التنبيه')));
+    }catch(e){
+      if(mounted)ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content:Text('حُفظ الموعد لكن تعذر جدولة التنبيه: '+e.toString())));
+    }
   }
   Future<void> _delete(Booking b) async {
     final yes=await showDialog<bool>(context:context,builder:(c)=>AlertDialog(
@@ -301,8 +311,8 @@ class _HomeState extends State<Home> {
         child:const Text('إلغاء')),FilledButton(
         onPressed:()=>Navigator.pop(c,true),child:const Text('حذف'))]));
     if(yes!=true)return;
-    await notices.cancel(b.id.hashCode);
-    if(b.audio!=null){try{await File(b.audio!).delete();}catch(_){}}
+    await alarms.cancel(b);
+    await _deleteAudio(b.audio);
     setState(()=>items.removeWhere((x)=>x.id==b.id));await store.save(items);
   }
   @override void dispose(){clock?.cancel();ringSubscription?.cancel();eventSubscription?.cancel();player.dispose();super.dispose();}
@@ -411,15 +421,18 @@ class _EditorState extends State<Editor>{
     if(mounted)setState(()=>listening=speech.isListening);
   }
   Future<void> _record()async{
-    if(recording){final p=await recorder.stop();setState(() { recording=false; audio=p??audio; });return;}
+    if(recording){final p=await recorder.stop();setState(() { recording=false; audio=p?.split('/').last??audio; });return;}
     if(!await recorder.hasPermission()){if(mounted)ScaffoldMessenger.of(context)
       .showSnackBar(const SnackBar(content:Text('اسمح باستخدام الميكروفون')));return;}
     final dir=await getApplicationDocumentsDirectory();
     final path=dir.path+'/booking_'+DateTime.now().microsecondsSinceEpoch.toString()+'.m4a';
     await recorder.start(const RecordConfig(encoder:AudioEncoder.aacLc),path:path);
-    setState(()=>recording=true);
+    setState(()=>{recording=true,audio=path.split('/').last});
   }
-  void _save(){if(!keyForm.currentState!.validate())return;
+  Future<void> _save()async{
+    if(recording){final p=await recorder.stop();recording=false;if(p!=null)audio=p.split('/').last;}
+    if(listening)await speech.stop();
+    if(!keyForm.currentState!.validate())return;
     if(!when.isAfter(DateTime.now())){ScaffoldMessenger.of(context).showSnackBar(
       const SnackBar(content:Text('اختر موعداً في المستقبل')));return;}
     Navigator.pop(context,Booking(id:widget.old?.id??
