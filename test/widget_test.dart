@@ -7,77 +7,90 @@ void main() {
   setUpAll(() async {
     await initializeDateFormatting('en');
   });
-  group('Appointment editor rendering', () {
-    testWidgets('new appointment editor renders all primary controls', (tester) async {
+
+  group('Voice reminder editor', () {
+    testWidgets('new reminder shows recording and exact date/time controls only',
+        (tester) async {
       await tester.pumpWidget(const MaterialApp(home: Editor()));
       await tester.pumpAndSettle();
 
-      expect(find.text('إضافة موعد'), findsOneWidget);
-      expect(find.text('اسم الزبون *'), findsOneWidget);
-      expect(find.text('رقم الهاتف'), findsOneWidget);
-      expect(find.text('العنوان / المنطقة'), findsOneWidget);
-      expect(find.text('تفاصيل العمل والملاحظات'), findsOneWidget);
-      expect(find.text('حفظ الموعد'), findsOneWidget);
+      expect(find.text('تذكير صوتي جديد'), findsOneWidget);
+      expect(find.text('بدء التسجيل'), findsOneWidget);
+      expect(find.text('وقت التذكير'), findsOneWidget);
+      expect(find.text('حفظ التذكير'), findsOneWidget);
+      expect(find.text('اسم الزبون *'), findsNothing);
+      expect(find.text('رقم الهاتف'), findsNothing);
+      expect(find.text('العنوان / المنطقة'), findsNothing);
+      expect(find.text('إملاء الملاحظات بالصوت'), findsNothing);
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('existing appointment editor loads saved values', (tester) async {
+    testWidgets('existing reminder loads its date and remains editable',
+        (tester) async {
       final old = Booking(
-        id: 'editor-test',
-        name: 'زبون اختبار',
-        phone: '07700000000',
-        address: 'النجف',
-        details: 'فحص محرر الموعد',
+        id: 'reminder-editor-test',
+        name: '',
+        phone: '',
+        address: '',
+        details: '',
         when: DateTime.now().add(const Duration(days: 1)),
-        lead: 300,
+        lead: 0,
         enabled: true,
+        audio: 'voice.m4a',
       );
       await tester.pumpWidget(MaterialApp(home: Editor(old: old)));
       await tester.pumpAndSettle();
 
-      expect(find.text('تعديل الموعد'), findsOneWidget);
-      expect(find.text('زبون اختبار'), findsOneWidget);
-      expect(find.text('07700000000'), findsOneWidget);
-      expect(find.text('فحص محرر الموعد'), findsOneWidget);
+      expect(find.text('تعديل التذكير'), findsOneWidget);
+      expect(find.text('تم إرفاق تسجيل صوتي بهذا التذكير'), findsOneWidget);
+      expect(find.text('حفظ التذكير'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('cannot save a reminder without a voice recording',
+        (tester) async {
+      await tester.pumpWidget(const MaterialApp(home: Editor()));
+      await tester.tap(find.text('حفظ التذكير'));
+      await tester.pump();
+
+      expect(find.text('سجّل الصوت أولاً قبل حفظ التذكير'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
   });
 
-  group('Booking persistence', () {
-    test('JSON round trip keeps appointment data and normalizes old audio paths', () {
-      final booking = Booking(
+  group('Reminder persistence', () {
+    test('JSON round trip keeps reminder time and audio reference', () {
+      final reminder = Booking(
         id: '1712345678901234',
-        name: 'أحمد',
-        phone: '07700000000',
-        address: 'النجف',
-        details: 'تأسيس ماء',
+        name: '',
+        phone: '',
+        address: '',
+        details: '',
         when: DateTime(2027, 1, 5, 10),
-        lead: 1800,
+        lead: 0,
         enabled: true,
         audio: 'voice.m4a',
       );
 
-      final restored = Booking.fromJson(booking.toJson());
+      final restored = Booking.fromJson(reminder.toJson());
 
-      expect(restored.name, booking.name);
-      expect(restored.phone, booking.phone);
-      expect(restored.address, booking.address);
-      expect(restored.details, booking.details);
-      expect(restored.when, booking.when);
-      expect(restored.lead, 1800);
+      expect(restored.when, reminder.when);
+      expect(restored.lead, 0);
       expect(restored.audio, 'voice.m4a');
+      expect(restored.enabled, isTrue);
     });
 
-    test('legacy absolute audio path is migrated to a documents-relative name', () {
+    test('legacy absolute audio path is normalized to a local file name', () {
       final restored = Booking.fromJson({
         'id': '1712345678901234',
-        'name': 'زبون',
+        'name': '',
         'when': DateTime(2027, 1, 5, 10).toIso8601String(),
         'audio': '/data/user/0/app/app_flutter/voice.m4a',
+        'lead': 0,
       });
 
       expect(restored.audio, 'voice.m4a');
-      expect(restored.lead, 1800);
+      expect(restored.lead, 0);
     });
   });
 
@@ -92,10 +105,10 @@ void main() {
       expect(first, isNot(2147483647));
     });
 
-    test('different booking IDs normally map to different alarm IDs', () {
+    test('different reminder IDs normally map to different alarm IDs', () {
       expect(
-        alarmIdFor('booking-one'),
-        isNot(alarmIdFor('booking-two')),
+        alarmIdFor('reminder-one'),
+        isNot(alarmIdFor('reminder-two')),
       );
     });
   });
