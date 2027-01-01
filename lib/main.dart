@@ -142,7 +142,6 @@ class AlarmService {
       }
       audioPath = file.path;
     }
-
     return AlarmSettings(
       id: b.id == 'test_alarm' ? testAlarmId : alarmIdFor(b.id),
       dateTime: at,
@@ -178,9 +177,7 @@ class AlarmService {
     if (!ok) throw StateError('تعذر تسجيل التنبيه في Android');
   }
 
-  Future<void> cancel(Booking b) async {
-    await Alarm.stop(alarmIdFor(b.id));
-  }
+  Future<void> cancel(Booking b) async => Alarm.stop(alarmIdFor(b.id));
 
   Future<void> snooze(Booking b, int minutes) async {
     final ok = await Alarm.set(
@@ -197,21 +194,12 @@ class AlarmService {
   Future<void> test() async {
     final now = DateTime.now().add(const Duration(seconds: 5));
     final demo = Booking(
-      id: 'test_alarm',
-      name: '',
-      phone: '',
-      address: '',
-      details: '',
-      when: now,
-      lead: 0,
-      enabled: true,
+      id: 'test_alarm', name: '', phone: '', address: '', details: '',
+      when: now, lead: 0, enabled: true,
     );
     final ok = await Alarm.set(
       alarmSettings: await _settings(
-        demo,
-        now,
-        title: 'اختبار التنبيه',
-        body: 'اختبار صوت التنبيه',
+        demo, now, title: 'اختبار التنبيه', body: 'اختبار صوت التنبيه',
       ),
     );
     if (!ok) throw StateError('تعذر تشغيل اختبار التنبيه');
@@ -220,14 +208,218 @@ class AlarmService {
 
 class App extends StatelessWidget {
   const App({super.key});
+  @override Widget build(BuildContext c)=>MaterialApp(
+    title:'الحجز والتنبيه',debugShowCheckedModeBanner:false,
+    theme:ThemeData(useMaterial3:true,
+      colorScheme:ColorScheme.fromSeed(seedColor:const Color(0xff176b63)),
+      scaffoldBackgroundColor:const Color(0xfff5f7f6)),
+    navigatorKey:appNavigatorKey,
+    home:const Directionality(textDirection:ui.TextDirection.rtl,child:Home()));
+}
+
+class Home extends StatefulWidget {
+  const Home({super.key});
+  @override State<Home> createState()=>_HomeState();
+}
+class _HomeState extends State<Home> {
+  String _leadLabel(int seconds) => seconds < 60 ? '$seconds ثانية' : seconds < 3600 ? '${seconds ~/ 60} دقيقة' : '${seconds ~/ 3600} ساعة';
+  final store=Store(), alarms=AlarmService(), player=AudioPlayer();
+  List<Booking> items=[]; bool loading=true; Timer? clock;
+  DateTime now=DateTime.now();
+  StreamSubscription<AlarmSet>? ringSubscription;
+  StreamSubscription<AlarmEvent>? eventSubscription;
+  int? activeAlarmId;
+  bool alertRouteOpen=false;
+  @override void initState(){super.initState();
+    ringSubscription=Alarm.ringing.listen(_handleRinging);
+    eventSubscription=Alarm.events.listen(_handleAlarmEvent);
+    _load();
+    clock=Timer.periodic(const Duration(seconds:30),(_){
+      if(mounted)setState(()=>now=DateTime.now());});}
+  Future<void> _load() async {
+    final list=await store.load(); if(!mounted)return;
+    setState(() { items=list; loading=false; });
+    final prefs=await SharedPreferences.getInstance();
+    if(prefs.getBool(_alarmMigrationKey)!=true){
+      await notices.cancelAll();
+      await prefs.setBool(_alarmMigrationKey,true);
+    }
+    var failedSchedules=0;
+    for(final b in list){
+      try{await alarms.schedule(b);}catch(_){failedSchedules++;}
+    }
+    if(failedSchedules>0&&mounted){
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content:Text('تعذر إعداد '+
+          failedSchedules.toString()+
+          ' تنبيه. راجع أذونات المنبهات الدقيقة وملء الشاشة.')));
+    }
+    _handleRinging(Alarm.ringing.value);
+  }
+  void _handleAlarmEvent(AlarmEvent event){
+    if(!mounted)return;
+    String? message;
+    if(event is AlarmDropped){
+      message='تعذر تشغيل تنبيه قديم بعد إعادة تشغيل الهاتف.';
+    }else if(event is AlarmMoved && event.cause==AlarmEventCause.platformRefusal){
+      message='أعاد Android جدولة أحد التنبيهات بسبب قيود النظام.';
+    }
+    if(message!=null)ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content:Text(message)));
+  }
+  void _handleRinging(AlarmSet set){
+    if(!mounted||loading)return;
+    if(activeAlarmId!=null&&!set.containsId(activeAlarmId!)){
+      activeAlarmId=null;
+      final nav=appNavigatorKey.currentState;
+      if(alertRouteOpen&&nav!=null&&nav.canPop())nav.pop();
+      alertRouteOpen=false;
+    }
+    if(set.alarms.isEmpty)return;
+    final current=set.alarms.first;
+    if(activeAlarmId==current.id)return;
+    activeAlarmId=current.id;
+    WidgetsBinding.instance.addPostFrameCallback((_){
+      if(mounted)_openAlert(current.id);
+    });
+  }
+  Future<void> _openAlert(int id) async {
+    final isTest = id == testAlarmId;
+    Booking? found;
+    if (!isTest) {
+      for (final item in items) {
+        if (alarmIdFor(item.id) == id) {
+          found = item;
+          break;
+        }
+      }
+    }
+    if (found == null && !isTest) {
+      await Alarm.stop(id);
+      return;
+    }
+    final b = found ??
+        Booking(
+          id: 'test_alarm', name: '', phone: '', address: '', details: '',
+          when: DateTime.now(), lead: 0, enabled: true,
+        );
+    String? audioPath;
+    if (b.audio != null) {
+      final dir = await getApplicationDocumentsDirectory();
+      final file = File('${dir.path}/${b.audio}');
+      if (await file.exists()) audioPath = file.path;
+    }
+    if (!mounted || !Alarm.ringing.value.containsId(id)) return;
+    final nav = appNavigatorKey.currentState;
+    if (nav == null) return;
+    alertRouteOpen = true;
+    await nav.push<void>(
+      MaterialPageRoute(
+        builder: (_) => AppointmentAlertPage(
+          when: b.when,
+          audioPath: audioPath,
+          onStop: () async => Alarm.stop(id),
+        ),
+      ),
+    );
+    alertRouteOpen = false;
+    if (activeAlarmId == id) activeAlarmId = null;
+  }
+
+  Future<void> _deleteAudio(String? name)async{
+    if(name==null)return;
+    try{
+      final dir=await getApplicationDocumentsDirectory();
+      final file=File(dir.path+'/'+name);
+      if(await file.exists())await file.delete();
+    }catch(_){}
+  }
+  Future<void> _playRecording(Booking b)async{
+    if(b.audio==null)return;
+    final dir=await getApplicationDocumentsDirectory();
+    final file=File(dir.path+'/'+b.audio!);
+    if(!await file.exists())return;
+    await player.stop();
+    await player.play(DeviceFileSource(file.path));
+  }
+  Future<void> _prepareAlarmPermissions() async {
+    final prefs=await SharedPreferences.getInstance();
+    if(prefs.getBool('alarm_permissions_explained')==true){
+      await alarms.permissions();
+      return;
+    }
+    final accepted=await showDialog<bool>(
+      context:context,
+      builder:(dialogContext)=>AlertDialog(
+        title:const Text('السماح بالتنبيهات'),
+        content:const Text(
+          'حتى يصلك تذكير الموعد عند إغلاق التطبيق أو قفل الشاشة، يحتاج التطبيق إلى إذن الإشعارات والمنبهات الدقيقة وملء الشاشة. قد ينقلك Android إلى صفحة الإعدادات لإكمال السماح.',
+        ),
+        actions:[
+          TextButton(
+            onPressed:()=>Navigator.pop(dialogContext,false),
+            child:const Text('لاحقاً'),
+          ),
+          FilledButton(
+            onPressed:()=>Navigator.pop(dialogContext,true),
+            child:const Text('متابعة'),
+          ),
+        ],
+      ),
+    );
+    if(accepted==true){
+      await prefs.setBool('alarm_permissions_explained',true);
+      await alarms.permissions();
+    }
+  }
+  Future<void> _testAlarm()async{
+    try{
+      await _prepareAlarmPermissions();
+      await alarms.test();
+      if(mounted)ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content:Text('سيبدأ اختبار التنبيه بعد 5 ثوانٍ')));
+    }catch(e){
+      if(mounted)ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content:Text('تعذر اختبار التنبيه: '+e.toString())));
+    }
+  }
+  Future<void> _edit([Booking? old]) async {
+    final b=await Navigator.push<Booking>(context,MaterialPageRoute(
+      builder:(_)=>Editor(old:old)));
+    if(b==null)return;
+    setState((){final i=items.indexWhere((x)=>x.id==b.id);
+      if(i<0){items.add(b);}else{items[i]=b;}
+      items.sort((a,b)=>a.when.compareTo(b.when));});
+    await store.save(items);
+    if(old?.audio!=null&&old!.audio!=b.audio)await _deleteAudio(old.audio);
+    try{
+      if(b.enabled)await _prepareAlarmPermissions();
+      await alarms.schedule(b);
+      if(mounted)ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content:Text('تم حفظ الموعد وجدولة التنبيه')));
+    }catch(e){
+      if(mounted)ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content:Text('حُفظ الموعد لكن تعذر جدولة التنبيه: '+e.toString())));
+    }
+  }
+  Future<void> _delete(Booking b) async {
+    final yes=await showDialog<bool>(context:context,builder:(c)=>AlertDialog(
+      title:const Text('حذف الموعد؟'),content:Text('حذف موعد '+b.name+'؟'),
+      actions:[TextButton(onPressed:()=>Navigator.pop(c,false),
+        child:const Text('إلغاء')),FilledButton(
+        onPressed:()=>Navigator.pop(c,true),child:const Text('حذف'))]));
+    if(yes!=true)return;
+    await alarms.cancel(b);
+    await _deleteAudio(b.audio);
+    setState(()=>items.removeWhere((x)=>x.id==b.id));await store.save(items);
+  }
+  @override void dispose(){clock?.cancel();ringSubscription?.cancel();eventSubscription?.cancel();player.dispose();super.dispose();}
   @override
   Widget build(BuildContext c) {
     return Scaffold(
       appBar: AppBar(
-        title: const Text(
-          'التذكير الصوتي',
-          style: TextStyle(fontWeight: FontWeight.bold),
-        ),
+        title: const Text('التذكير الصوتي',
+          style: TextStyle(fontWeight: FontWeight.bold)),
       ),
       floatingActionButton: FloatingActionButton.extended(
         onPressed: () => _edit(),
@@ -252,41 +444,25 @@ class App extends StatelessWidget {
                       children: [
                         Icon(Icons.mic, color: Colors.white, size: 32),
                         SizedBox(height: 10),
-                        Text(
-                          'سجّل صوتك وحدد وقت التذكير',
-                          style: TextStyle(
-                            color: Colors.white,
-                            fontSize: 19,
-                            fontWeight: FontWeight.bold,
-                          ),
-                        ),
+                        Text('سجّل صوتك وحدد وقت التذكير',
+                          style: TextStyle(color: Colors.white,
+                            fontSize: 19, fontWeight: FontWeight.bold)),
                         SizedBox(height: 5),
-                        Text(
-                          'سيتم تشغيل التسجيل تلقائياً عند حلول الوقت.',
-                          style: TextStyle(color: Colors.white70),
-                        ),
+                        Text('سيتم تشغيل التسجيل تلقائياً عند حلول الوقت.',
+                          style: TextStyle(color: Colors.white70)),
                       ],
                     ),
                   ),
                   const SizedBox(height: 22),
-                  Text(
-                    'التذكيرات الصوتية (${items.length})',
-                    style: const TextStyle(
-                      fontWeight: FontWeight.bold,
-                      fontSize: 18,
-                    ),
-                  ),
+                  Text('التذكيرات الصوتية (${items.length})',
+                    style: const TextStyle(fontWeight: FontWeight.bold,
+                      fontSize: 18)),
                   const SizedBox(height: 10),
                   if (items.isEmpty)
-                    const Card(
-                      child: Padding(
-                        padding: EdgeInsets.all(24),
-                        child: Text(
-                          'لا توجد تذكيرات بعد. اضغط «تذكير جديد» لتسجيل صوت وتحديد وقته.',
-                          textAlign: TextAlign.center,
-                        ),
-                      ),
-                    )
+                    const Card(child: Padding(
+                      padding: EdgeInsets.all(24),
+                      child: Text('لا توجد تذكيرات بعد. اضغط «تذكير جديد» لتسجيل صوت وتحديد وقته.',
+                        textAlign: TextAlign.center)))
                   else
                     ...items.map(_card),
                 ],
@@ -305,77 +481,59 @@ class App extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Row(
-              children: [
-                const Icon(Icons.record_voice_over, color: Color(0xff176b63)),
-                const SizedBox(width: 10),
-                const Expanded(
-                  child: Text(
-                    'تذكير صوتي',
-                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 17),
-                  ),
-                ),
-                Switch(
-                  value: b.enabled,
-                  onChanged: (value) async {
-                    setState(() => b.enabled = value);
-                    await store.save(items);
-                    try {
-                      if (value) {
-                        await _prepareAlarmPermissions();
-                        await alarms.schedule(b);
-                      } else {
-                        await alarms.cancel(b);
-                      }
-                    } catch (e) {
-                      if (mounted) {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          SnackBar(content: Text('تعذر تحديث التذكير: $e')),
-                        );
-                      }
+            Row(children: [
+              const Icon(Icons.record_voice_over, color: Color(0xff176b63)),
+              const SizedBox(width: 10),
+              const Expanded(child: Text('تذكير صوتي',
+                style: TextStyle(fontWeight: FontWeight.bold, fontSize: 17))),
+              Switch(
+                value: b.enabled,
+                onChanged: (value) async {
+                  setState(() => b.enabled = value);
+                  await store.save(items);
+                  try {
+                    if (value) {
+                      await _prepareAlarmPermissions();
+                      await alarms.schedule(b);
+                    } else {
+                      await alarms.cancel(b);
                     }
-                  },
-                ),
-                PopupMenuButton<String>(
-                  onSelected: (value) {
-                    if (value == 'edit') _edit(b);
-                    if (value == 'delete') _delete(b);
-                  },
-                  itemBuilder: (_) => const [
-                    PopupMenuItem(value: 'edit', child: Text('تعديل')),
-                    PopupMenuItem(value: 'delete', child: Text('حذف')),
-                  ],
-                ),
-              ],
-            ),
+                  } catch (e) {
+                    if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(content: Text('تعذر تحديث التذكير: $e')));
+                  }
+                },
+              ),
+              PopupMenuButton<String>(
+                onSelected: (value) {
+                  if (value == 'edit') _edit(b);
+                  if (value == 'delete') _delete(b);
+                },
+                itemBuilder: (_) => const [
+                  PopupMenuItem(value: 'edit', child: Text('تعديل')),
+                  PopupMenuItem(value: 'delete', child: Text('حذف')),
+                ],
+              ),
+            ]),
             const SizedBox(height: 8),
-            Row(
-              children: [
-                const Icon(Icons.calendar_month, size: 19),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    DateFormat('yyyy/MM/dd - hh:mm a', 'en').format(b.when),
-                    style: const TextStyle(fontSize: 16),
-                  ),
-                ),
-                IconButton(
-                  tooltip: 'استماع إلى التسجيل',
-                  onPressed: b.audio == null ? null : () => _playRecording(b),
-                  icon: const Icon(Icons.play_circle_fill, size: 30),
-                ),
-              ],
-            ),
-            Text(
-              b.enabled ? 'سيعمل التذكير في الوقت المحدد' : 'التذكير متوقف',
-              style: const TextStyle(color: Colors.grey, fontSize: 12),
-            ),
+            Row(children: [
+              const Icon(Icons.calendar_month, size: 19),
+              const SizedBox(width: 8),
+              Expanded(child: Text(
+                DateFormat('yyyy/MM/dd - hh:mm a', 'en').format(b.when),
+                style: const TextStyle(fontSize: 16))),
+              IconButton(
+                tooltip: 'استماع إلى التسجيل',
+                onPressed: b.audio == null ? null : () => _playRecording(b),
+                icon: const Icon(Icons.play_circle_fill, size: 30)),
+            ]),
+            Text(b.enabled ? 'سيعمل التذكير في الوقت المحدد' : 'التذكير متوقف',
+              style: const TextStyle(color: Colors.grey, fontSize: 12)),
           ],
         ),
       ),
     );
   }
-
 }
 
 class Editor extends StatefulWidget {
@@ -414,15 +572,8 @@ class _EditorState extends State<Editor> {
       lastDate: DateTime.now().add(const Duration(days: 1095)),
     );
     if (selected != null) {
-      setState(() {
-        when = DateTime(
-          selected.year,
-          selected.month,
-          selected.day,
-          when.hour,
-          when.minute,
-        );
-      });
+      setState(() => when = DateTime(
+        selected.year, selected.month, selected.day, when.hour, when.minute));
     }
   }
 
@@ -432,15 +583,8 @@ class _EditorState extends State<Editor> {
       initialTime: TimeOfDay.fromDateTime(when),
     );
     if (selected != null) {
-      setState(() {
-        when = DateTime(
-          when.year,
-          when.month,
-          when.day,
-          selected.hour,
-          selected.minute,
-        );
-      });
+      setState(() => when = DateTime(
+        when.year, when.month, when.day, selected.hour, selected.minute));
     }
   }
 
@@ -457,41 +601,30 @@ class _EditorState extends State<Editor> {
         if (mounted) {
           setState(() => recording = false);
           ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('تعذر إيقاف التسجيل: $error')),
-          );
+            SnackBar(content: Text('تعذر إيقاف التسجيل: $error')));
         }
       }
       return;
     }
-
     try {
       if (!await recorder.hasPermission()) {
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('اسمح للتطبيق باستخدام الميكروفون')),
-          );
-        }
+        if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('اسمح للتطبيق باستخدام الميكروفون')));
         return;
       }
       final dir = await getApplicationDocumentsDirectory();
-      final path =
-          '${dir.path}/reminder_${DateTime.now().microsecondsSinceEpoch}.m4a';
+      final path = '${dir.path}/reminder_${DateTime.now().microsecondsSinceEpoch}.m4a';
       await recorder.start(
         const RecordConfig(encoder: AudioEncoder.aacLc),
         path: path,
       );
-      if (mounted) {
-        setState(() {
-          recording = true;
-          audio = path.split('/').last;
-        });
-      }
+      if (mounted) setState(() {
+        recording = true;
+        audio = path.split('/').last;
+      });
     } catch (error) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('تعذر بدء التسجيل: $error')),
-        );
-      }
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('تعذر بدء التسجيل: $error')));
     }
   }
 
@@ -502,53 +635,34 @@ class _EditorState extends State<Editor> {
         recording = false;
         if (path != null) audio = path.split('/').last;
       } catch (error) {
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('تعذر حفظ التسجيل: $error')),
-          );
-        }
+        if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('تعذر حفظ التسجيل: $error')));
         return;
       }
     }
-
     if (audio == null) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('سجّل الصوت أولاً قبل حفظ التذكير')),
-      );
+        const SnackBar(content: Text('سجّل الصوت أولاً قبل حفظ التذكير')));
       return;
     }
     final dir = await getApplicationDocumentsDirectory();
     final file = File('${dir.path}/$audio');
     if (!await file.exists() || await file.length() == 0) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('التسجيل غير صالح. أعد التسجيل')),
-        );
-      }
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('التسجيل غير صالح. أعد التسجيل')));
       return;
     }
     if (!when.isAfter(DateTime.now())) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('اختر وقتاً في المستقبل')),
-      );
+        const SnackBar(content: Text('اختر وقتاً في المستقبل')));
       return;
     }
-
     if (!mounted) return;
-    Navigator.pop(
-      context,
-      Booking(
-        id: widget.old?.id ?? DateTime.now().microsecondsSinceEpoch.toString(),
-        name: '',
-        phone: '',
-        address: '',
-        details: '',
-        when: when,
-        lead: 0,
-        enabled: enabled,
-        audio: audio,
-      ),
-    );
+    Navigator.pop(context, Booking(
+      id: widget.old?.id ?? DateTime.now().microsecondsSinceEpoch.toString(),
+      name: '', phone: '', address: '', details: '',
+      when: when, lead: 0, enabled: enabled, audio: audio,
+    ));
   }
 
   @override
@@ -560,101 +674,68 @@ class _EditorState extends State<Editor> {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-        appBar: AppBar(
-          title: Text(widget.old == null ? 'تذكير صوتي جديد' : 'تعديل التذكير'),
-        ),
-        bottomNavigationBar: SafeArea(
-          minimum: const EdgeInsets.all(15),
-          child: FilledButton.icon(
-            onPressed: _save,
-            icon: const Icon(Icons.save),
-            label: const Padding(
-              padding: EdgeInsets.all(13),
-              child: Text('حفظ التذكير'),
-            ),
-          ),
-        ),
-        body: ListView(
-          padding: const EdgeInsets.all(16),
-          children: [
-            Card(
-              child: Padding(
-                padding: const EdgeInsets.all(18),
-                child: Column(
-                  children: [
-                    Icon(
-                      recording ? Icons.mic : Icons.mic_none,
-                      size: 54,
-                      color: recording ? Colors.red : const Color(0xff176b63),
-                    ),
-                    const SizedBox(height: 10),
-                    Text(
-                      recording
-                          ? 'جارٍ تسجيل صوتك...'
-                          : audio == null
-                              ? 'سجّل الرسالة الصوتية التي تريد سماعها لاحقاً'
-                              : 'تم إرفاق تسجيل صوتي بهذا التذكير',
-                      textAlign: TextAlign.center,
-                      style: const TextStyle(fontSize: 16),
-                    ),
-                    const SizedBox(height: 16),
-                    SizedBox(
-                      width: double.infinity,
-                      child: FilledButton.icon(
-                        onPressed: _record,
-                        icon: Icon(recording ? Icons.stop : Icons.fiber_manual_record),
-                        label: Text(recording ? 'إنهاء التسجيل' : 'بدء التسجيل'),
-                      ),
-                    ),
-                    if (audio != null && !recording)
-                      TextButton.icon(
-                        onPressed: () => setState(() => audio = null),
-                        icon: const Icon(Icons.delete_outline),
-                        label: const Text('إزالة التسجيل'),
-                      ),
-                  ],
-                ),
-              ),
-            ),
-            const SizedBox(height: 18),
-            const Text(
-              'وقت التذكير',
-              style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
-            ),
+    appBar: AppBar(
+      title: Text(widget.old == null ? 'تذكير صوتي جديد' : 'تعديل التذكير')),
+    bottomNavigationBar: SafeArea(
+      minimum: const EdgeInsets.all(15),
+      child: FilledButton.icon(
+        onPressed: _save,
+        icon: const Icon(Icons.save),
+        label: const Padding(padding: EdgeInsets.all(13),
+          child: Text('حفظ التذكير')))),
+    body: ListView(
+      padding: const EdgeInsets.all(16),
+      children: [
+        Card(child: Padding(
+          padding: const EdgeInsets.all(18),
+          child: Column(children: [
+            Icon(recording ? Icons.mic : Icons.mic_none, size: 54,
+              color: recording ? Colors.red : const Color(0xff176b63)),
             const SizedBox(height: 10),
-            Row(
-              children: [
-                Expanded(
-                  child: OutlinedButton.icon(
-                    onPressed: _date,
-                    icon: const Icon(Icons.calendar_month),
-                    label: Text(DateFormat('yyyy/MM/dd', 'en').format(when)),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: OutlinedButton.icon(
-                    onPressed: _time,
-                    icon: const Icon(Icons.access_time),
-                    label: Text(DateFormat('hh:mm a', 'en').format(when)),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 12),
-            SwitchListTile(
-              contentPadding: EdgeInsets.zero,
-              title: const Text('تفعيل التذكير'),
-              value: enabled,
-              onChanged: (value) => setState(() => enabled = value),
-            ),
-            const SizedBox(height: 8),
-            const Text(
-              'عند حلول الوقت المحدد، سيظهر التنبيه ويُشغّل التسجيل الصوتي تلقائياً.',
+            Text(recording ? 'جارٍ تسجيل صوتك...' :
+              audio == null ? 'سجّل الرسالة الصوتية التي تريد سماعها لاحقاً' :
+              'تم إرفاق تسجيل صوتي بهذا التذكير',
               textAlign: TextAlign.center,
-              style: TextStyle(color: Colors.grey),
-            ),
-          ],
-        ),
-      );
+              style: const TextStyle(fontSize: 16)),
+            const SizedBox(height: 16),
+            SizedBox(width: double.infinity,
+              child: FilledButton.icon(
+                onPressed: _record,
+                icon: Icon(recording ? Icons.stop : Icons.fiber_manual_record),
+                label: Text(recording ? 'إنهاء التسجيل' : 'بدء التسجيل'))),
+            if (audio != null && !recording)
+              TextButton.icon(
+                onPressed: () => setState(() => audio = null),
+                icon: const Icon(Icons.delete_outline),
+                label: const Text('إزالة التسجيل')),
+          ]),
+        )),
+        const SizedBox(height: 18),
+        const Text('وقت التذكير',
+          style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+        const SizedBox(height: 10),
+        Row(children: [
+          Expanded(child: OutlinedButton.icon(
+            onPressed: _date,
+            icon: const Icon(Icons.calendar_month),
+            label: Text(DateFormat('yyyy/MM/dd', 'en').format(when)))),
+          const SizedBox(width: 8),
+          Expanded(child: OutlinedButton.icon(
+            onPressed: _time,
+            icon: const Icon(Icons.access_time),
+            label: Text(DateFormat('hh:mm a', 'en').format(when)))),
+        ]),
+        const SizedBox(height: 12),
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          title: const Text('تفعيل التذكير'),
+          value: enabled,
+          onChanged: (value) => setState(() => enabled = value)),
+        const SizedBox(height: 8),
+        const Text('عند حلول الوقت المحدد، سيظهر التنبيه ويُشغّل التسجيل الصوتي تلقائياً.',
+          textAlign: TextAlign.center,
+          style: TextStyle(color: Colors.grey)),
+      ],
+    ),
+  );
 }
