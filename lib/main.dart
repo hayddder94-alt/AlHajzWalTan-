@@ -376,6 +376,8 @@ class App extends StatelessWidget {
     );
   }
 
+}
+
 class Editor extends StatefulWidget {
   const Editor({super.key, this.old});
   final Booking? old;
