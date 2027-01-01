@@ -220,215 +220,8 @@ class AlarmService {
 
 class App extends StatelessWidget {
   const App({super.key});
-  @override Widget build(BuildContext c)=>MaterialApp(
-    title:'الحجز والتنبيه',debugShowCheckedModeBanner:false,
-    theme:ThemeData(useMaterial3:true,
-      colorScheme:ColorScheme.fromSeed(seedColor:const Color(0xff176b63)),
-      scaffoldBackgroundColor:const Color(0xfff5f7f6)),
-    navigatorKey:appNavigatorKey,
-    home:const Directionality(textDirection:ui.TextDirection.rtl,child:Home()));
-}
-
-class Home extends StatefulWidget {
-  const Home({super.key});
-  @override State<Home> createState()=>_HomeState();
-}
-class _HomeState extends State<Home> {
-  final store=Store(), alarms=AlarmService(), player=AudioPlayer();
-  List<Booking> items=[]; bool loading=true;
-  StreamSubscription<AlarmSet>? ringSubscription;
-  StreamSubscription<AlarmEvent>? eventSubscription;
-  int? activeAlarmId;
-  bool alertRouteOpen=false;
-  @override void initState(){super.initState();
-    ringSubscription=Alarm.ringing.listen(_handleRinging);
-    eventSubscription=Alarm.events.listen(_handleAlarmEvent);
-    _load();}
-  Future<void> _load() async {
-    final list=await store.load(); if(!mounted)return;
-    setState(() { items=list; loading=false; });
-    final prefs=await SharedPreferences.getInstance();
-    if(prefs.getBool(_alarmMigrationKey)!=true){
-      await notices.cancelAll();
-      await prefs.setBool(_alarmMigrationKey,true);
-    }
-    var failedSchedules=0;
-    for(final b in list){
-      try{await alarms.schedule(b);}catch(_){failedSchedules++;}
-    }
-    if(failedSchedules>0&&mounted){
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content:Text('تعذر إعداد '+
-          failedSchedules.toString()+
-          ' تنبيه. راجع أذونات المنبهات الدقيقة وملء الشاشة.')));
-    }
-    _handleRinging(Alarm.ringing.value);
-  }
-  void _handleAlarmEvent(AlarmEvent event){
-    if(!mounted)return;
-    String? message;
-    if(event is AlarmDropped){
-      message='تعذر تشغيل تنبيه قديم بعد إعادة تشغيل الهاتف.';
-    }else if(event is AlarmMoved && event.cause==AlarmEventCause.platformRefusal){
-      message='أعاد Android جدولة أحد التنبيهات بسبب قيود النظام.';
-    }
-    if(message!=null)ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content:Text(message)));
-  }
-  void _handleRinging(AlarmSet set){
-    if(!mounted||loading)return;
-    if(activeAlarmId!=null&&!set.containsId(activeAlarmId!)){
-      activeAlarmId=null;
-      final nav=appNavigatorKey.currentState;
-      if(alertRouteOpen&&nav!=null&&nav.canPop())nav.pop();
-      alertRouteOpen=false;
-    }
-    if(set.alarms.isEmpty)return;
-    final current=set.alarms.first;
-    if(activeAlarmId==current.id)return;
-    activeAlarmId=current.id;
-    WidgetsBinding.instance.addPostFrameCallback((_){
-      if(mounted)_openAlert(current.id);
-    });
-  }
-  Future<void> _openAlert(int id) async {
-    final isTest = id == testAlarmId;
-    Booking? found;
-    if (!isTest) {
-      for (final item in items) {
-        if (alarmIdFor(item.id) == id) {
-          found = item;
-          break;
-        }
-      }
-    }
-    if (found == null && !isTest) {
-      await Alarm.stop(id);
-      return;
-    }
-    final b = found ??
-        Booking(
-          id: 'test_alarm',
-          name: '',
-          phone: '',
-          address: '',
-          details: '',
-          when: DateTime.now(),
-          lead: 0,
-          enabled: true,
-        );
-    String? audioPath;
-    if (b.audio != null) {
-      final dir = await getApplicationDocumentsDirectory();
-      final file = File('${dir.path}/${b.audio}');
-      if (await file.exists()) audioPath = file.path;
-    }
-    if (!mounted || !Alarm.ringing.value.containsId(id)) return;
-    final nav = appNavigatorKey.currentState;
-    if (nav == null) return;
-    alertRouteOpen = true;
-    await nav.push<void>(
-      MaterialPageRoute(
-        builder: (_) => AppointmentAlertPage(
-          when: b.when,
-          audioPath: audioPath,
-          onStop: () async => Alarm.stop(id),
-        ),
-      ),
-    );
-    alertRouteOpen = false;
-    if (activeAlarmId == id) activeAlarmId = null;
-  }
-
-  Future<void> _deleteAudio(String? name)async{
-    if(name==null)return;
-    try{
-      final dir=await getApplicationDocumentsDirectory();
-      final file=File(dir.path+'/'+name);
-      if(await file.exists())await file.delete();
-    }catch(_){}
-  }
-  Future<void> _playRecording(Booking b)async{
-    if(b.audio==null)return;
-    final dir=await getApplicationDocumentsDirectory();
-    final file=File(dir.path+'/'+b.audio!);
-    if(!await file.exists())return;
-    await player.stop();
-    await player.play(DeviceFileSource(file.path));
-  }
-  Future<void> _prepareAlarmPermissions() async {
-    final prefs=await SharedPreferences.getInstance();
-    if(prefs.getBool('alarm_permissions_explained')==true){
-      await alarms.permissions();
-      return;
-    }
-    final accepted=await showDialog<bool>(
-      context:context,
-      builder:(dialogContext)=>AlertDialog(
-        title:const Text('السماح بالتنبيهات'),
-        content:const Text(
-          'حتى يصلك تذكير الموعد عند إغلاق التطبيق أو قفل الشاشة، يحتاج التطبيق إلى إذن الإشعارات والمنبهات الدقيقة وملء الشاشة. قد ينقلك Android إلى صفحة الإعدادات لإكمال السماح.',
-        ),
-        actions:[
-          TextButton(
-            onPressed:()=>Navigator.pop(dialogContext,false),
-            child:const Text('لاحقاً'),
-          ),
-          FilledButton(
-            onPressed:()=>Navigator.pop(dialogContext,true),
-            child:const Text('متابعة'),
-          ),
-        ],
-      ),
-    );
-    if(accepted==true){
-      await prefs.setBool('alarm_permissions_explained',true);
-      await alarms.permissions();
-    }
-  }
-  Future<void> _testAlarm()async{
-    try{
-      await _prepareAlarmPermissions();
-      await alarms.test();
-      if(mounted)ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content:Text('سيبدأ اختبار التنبيه بعد 5 ثوانٍ')));
-    }catch(e){
-      if(mounted)ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content:Text('تعذر اختبار التنبيه: '+e.toString())));
-    }
-  }
-  Future<void> _edit([Booking? old]) async {
-    final b=await Navigator.push<Booking>(context,MaterialPageRoute(
-      builder:(_)=>Editor(old:old)));
-    if(b==null)return;
-    setState((){final i=items.indexWhere((x)=>x.id==b.id);
-      if(i<0){items.add(b);}else{items[i]=b;}
-      items.sort((a,b)=>a.when.compareTo(b.when));});
-    await store.save(items);
-    if(old?.audio!=null&&old!.audio!=b.audio)await _deleteAudio(old.audio);
-    try{
-      if(b.enabled)await _prepareAlarmPermissions();
-      await alarms.schedule(b);
-      if(mounted)ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content:Text('تم حفظ الموعد وجدولة التنبيه')));
-    }catch(e){
-      if(mounted)ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content:Text('حُفظ الموعد لكن تعذر جدولة التنبيه: '+e.toString())));
-    }
-  }
-  Future<void> _delete(Booking b) async {
-    final yes=await showDialog<bool>(context:context,builder:(c)=>AlertDialog(
-      title:const Text('حذف التذكير؟'),content:const Text('هل تريد حذف هذا التذكير الصوتي؟'),
-      actions:[TextButton(onPressed:()=>Navigator.pop(c,false),
-        child:const Text('إلغاء')),FilledButton(
-        onPressed:()=>Navigator.pop(c,true),child:const Text('حذف'))]));
-    if(yes!=true)return;
-    await alarms.cancel(b);
-    await _deleteAudio(b.audio);
-    setState(()=>items.removeWhere((x)=>x.id==b.id));await store.save(items);
-  }
-  @override void dispose(){ringSubscription?.cancel();eventSubscription?.cancel();player.dispose();super.dispose();}
-  @override Widget build(BuildContext c) {
+  @override
+  Widget build(BuildContext c) {
     return Scaffold(
       appBar: AppBar(
         title: const Text(
@@ -471,7 +264,38 @@ class _HomeState extends State<Home> {
                         Text(
                           'سيتم تشغيل التسجيل تلقائياً عند حلول الوقت.',
                           style: TextStyle(color: Colors.white70),
-      Widget _card(Booking b) {
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 22),
+                  Text(
+                    'التذكيرات الصوتية (${items.length})',
+                    style: const TextStyle(
+                      fontWeight: FontWeight.bold,
+                      fontSize: 18,
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  if (items.isEmpty)
+                    const Card(
+                      child: Padding(
+                        padding: EdgeInsets.all(24),
+                        child: Text(
+                          'لا توجد تذكيرات بعد. اضغط «تذكير جديد» لتسجيل صوت وتحديد وقته.',
+                          textAlign: TextAlign.center,
+                        ),
+                      ),
+                    )
+                  else
+                    ...items.map(_card),
+                ],
+              ),
+            ),
+    );
+  }
+
+  Widget _card(Booking b) {
     return Card(
       color: Colors.white,
       elevation: 0,
@@ -551,7 +375,6 @@ class _HomeState extends State<Home> {
       ),
     );
   }
-}
 
 class Editor extends StatefulWidget {
   const Editor({super.key, this.old});
